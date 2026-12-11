@@ -1,0 +1,211 @@
+# coatcheck
+
+[English](README.md)
+
+把文本发给大模型之前，先把敏感信息换成占位符；拿到回复后，再原样换回来。
+
+名字取自“寄存外套”：你交出外套（真实数据），拿到一张号牌（占位符，如 `<PHONE_1>`），模型答完后凭号牌取回外套。模型全程看不到手机号、身份证、API Key 和密码，你拿到的回复里却仍然是真实内容。
+
+```text
+请联系 13800138000，邮箱 zhang@example.com
+        │ mask（脱敏）
+        ▼
+请联系 <PHONE_1>，邮箱 <EMAIL_1>          ──►  大模型  ──►  “好的，我会拨打 <PHONE_1>，并发邮件到 < email_1 >。”
+                                                                  │ restore（还原）
+                                                                  ▼
+                                            “好的，我会拨打 13800138000，并发邮件到 zhang@example.com。”
+```
+
+- **可逆。** 占位符能还原成与原文逐字节一致的内容。测试里有针对随机输入的模糊测试来验证这一点。
+- **懂中国大陆的数据格式。** 居民身份证（校验出生日期和 ISO 7064 校验码）、手机号与固话、银行卡（发卡行号段加 Luhn 校验）、统一社会信用代码（GB 32100 校验码）、车牌（含新能源）。
+- **误报少。** 带校验位的数据都会校验，长得像卡号的订单号不会被误伤。`password = new_password` 这类变量名也不会被当成密码。
+- **支持流式。** 占位符被拆在两个数据块里（`<PHO` 和 `NE_1>`）也能正确还原，所以模型还在输出时就可以边收边还原。
+- **容忍模型改写格式。** `< phone_1 >`、`<Phone_1>` 同样能还原；映射文件里没有的占位符会原样保留。
+- **零依赖。** 只用标准库，Python 3.8 及以上。一个命令行工具，一个可导入的库。
+
+## 安装
+
+```bash
+git clone https://github.com/momo1061/coatcheck && cd coatcheck
+pip install .
+```
+
+## 命令行
+
+```bash
+# 1. 脱敏。映射保存到 vault.json（不存在则创建，已存在则追加）
+coatcheck mask ticket.txt --vault vault.json > masked.txt
+
+# 2. 把 masked.txt 发给模型
+
+# 3. 还原回复。从标准输入读取，边读边还原
+cat reply.txt | coatcheck restore --vault vault.json
+```
+
+用 `examples/support_ticket.txt` 做示例（`--lang zh` 时提示为中文）：
+
+```text
+$ coatcheck mask examples/support_ticket.txt --vault vault.json
+masked 7 value(s) into 7 placeholder(s); vault: vault.json
+warning: the vault contains the original values in plain text; keep it private and out of git
+Customer: 张伟, phone <PHONE_1> (backup <PHONE_2>)
+Email: <EMAIL_1>
+ID card: <ID_CARD_1>
+Card on file: <BANK_CARD_1>
+Server: <IP_1>, DB_URL=postgres://admin:<SECRET_1>@db.internal:5432/crm
+Issue: login fails since the last deploy. Please summarise and draft a reply.
+```
+
+脱敏后的文本写到标准输出，统计信息写到标准错误，所以管道不会被污染。设置环境变量 `COATCHECK_VAULT=路径` 可以省掉 `--vault`。提示语言跟随 `LANG`，也可以用 `--lang zh` 或 `--lang en` 强制指定。
+
+| 选项 | 作用 |
+|---|---|
+| `--only PHONE,EMAIL` / `--skip IP` | 选择要识别的类型，`coatcheck labels` 可列出全部类型。 |
+| `--allow 值`、`--allow-file 文件` | 白名单：这些值永远不脱敏（客服邮箱、测试号码等）。 |
+| `--rule 'NAME=正则'` | 增加自己的类型，如 `--rule 'EMPLOYEE_ID=\bE\d{6}\b'`、`--rule 'PERSON=张伟\|李四'`。 |
+| `--brackets angle\|square\|brace\|double` | 占位符样式：`<X_1>`、`[X_1]`、`{X_1}`、`{{X_1}}`。`restore` 要用相同样式。 |
+| `--merge-variants` | 同一实体的不同写法（`A@B.com` 与 `a@b.com`，`138 0013 8000` 与 `13800138000`）共用一个占位符；还原时写回最先出现的写法。 |
+| `-o 文件`、`-q` | 输出到文件；不输出统计信息。 |
+
+## Python 接口
+
+```python
+from coatcheck import Coatcheck
+
+cc = Coatcheck()
+prompt = cc.mask("请联系 13800138000，邮箱 zhang@example.com")
+# '请联系 <PHONE_1>，邮箱 <EMAIL_1>'
+
+cc.restore("好的，我会拨打 <PHONE_1>，并发邮件到 < email_1 >。")
+# '好的，我会拨打 13800138000，并发邮件到 zhang@example.com。'
+```
+
+一个 `Coatcheck` 对象持有一份映射，所以多轮对话共用同一套编号，一次 `restore()` 即可还原所有轮次。同一个值始终得到同一个占位符，模型因此能看出两处提到的是同一个人。
+
+流式还原：
+
+```python
+sr = cc.stream_restorer()
+for chunk in llm_stream(prompt):
+    print(sr.feed(chunk), end="")
+print(sr.flush(), end="")
+```
+
+结构化输出。请对解析后的对象还原，而不是对 JSON 文本还原，因为还原出的值若含引号或反斜杠，会破坏 JSON：
+
+```python
+data = cc.restore_obj(json.loads(reply))      # 任意层级的字符串（键和值）
+```
+
+自定义规则与持久化：
+
+```python
+from coatcheck import Coatcheck, Detector, Vault
+
+cc = Coatcheck(
+    extra=[Detector.custom("EMPLOYEE_ID", r"\bE\d{6}\b"), Detector.custom("PERSON", "张伟|李四")],
+    skip=["IP"],
+)
+cc.mask("张伟 (E123456) 登录自 10.1.2.3")   # '<PERSON_1> (<EMPLOYEE_ID_1>) 登录自 10.1.2.3'
+
+cc.vault.save("vault.json")                  # 原子写入，权限 0600
+cc = Coatcheck(vault=Vault.load("vault.json"))
+```
+
+`examples/chat_roundtrip.py` 是一个可直接运行的完整演示：用一个假模型模拟真实模型的行为（改小写、加空格、把占位符切成两半输出）。
+
+## 能识别什么
+
+| 类型 | 识别内容 | 校验方式 |
+|---|---|---|
+| `ID_CARD` | 居民身份证，18 位 | 出生日期合法，ISO 7064 MOD 11-2 校验码 |
+| `PHONE` | 大陆手机号（`138-0013-8000`、`+86 …`、`0086…`），以 `+` 开头的国际号码 | 号段 `1[3-9]`、长度精确、前后不能紧邻字母或数字 |
+| `TEL` | 带区号的固话，400/800 电话 | 区号后必须有分隔符 |
+| `BANK_CARD` | Visa、Mastercard、Amex、JCB、银联等 6 开头的卡，连续或分组书写均可 | 发卡行号段、长度、Luhn |
+| `USCC` | 统一社会信用代码 | GB 32100 校验码；纯数字的代码还需要附近出现“信用代码”“税号”等关键词 |
+| `PLATE` | 车牌，含新能源、警牌、学牌 | 省份简称、字母不含 I 和 O、至少三位数字 |
+| `EMAIL` | 电子邮箱 | |
+| `IP` | IPv4、IPv6 | 跳过 `127.x`、`0.0.0.0` 和 `Chrome/120.0.0.0` 这类版本号 |
+| `API_KEY` | OpenAI、Anthropic、GitHub、GitLab、AWS、Google、Slack、Stripe、Hugging Face、npm、阿里云、腾讯云 | 厂商前缀与长度 |
+| `JWT` | JSON Web Token | |
+| `PRIVATE_KEY` | PEM 私钥块 | 必须有对应的 END 行 |
+| `SECRET` | `password=…` 形式的赋值、URL 里的密码、`Bearer` 令牌、`密码：…` | 跳过占位符、`None`、读环境变量、`self.password`、`getpass()`、`${VAR}`，以及蛇形或驼峰命名的变量名 |
+
+两个匹配重叠时，优先级高的胜出，其次取更长的。身份证号不会同时又被当成银行卡。
+
+## 扫描模式：用于 CI 与 pre-commit
+
+`coatcheck scan` 只报告，不改动文件。发现敏感信息时退出码为 1，干净为 0，出错为 2。
+
+```text
+$ coatcheck scan src/ docs/
+src/seed.py:12:20: PHONE 13*******00
+src/config.py:5:14: SECRET [hidden, 8 chars]
+```
+
+输出只含位置和打码后的片段，不会打印原值；凭据类只显示长度。在某一行末尾加 `# coatcheck:ignore` 表示接受这一处。`--format json` 输出机器可读结果。目录会递归扫描，自动跳过 `.git`、`node_modules`、虚拟环境和非 UTF-8 文件。
+
+pre-commit，以本仓库作为 hook 来源：
+
+```yaml
+repos:
+  - repo: https://github.com/momo1061/coatcheck
+    rev: v0.1.0
+    hooks:
+      - id: coatcheck-scan
+```
+
+如果已经安装了本包，也可以用本地 hook：
+
+```yaml
+repos:
+  - repo: local
+    hooks:
+      - id: coatcheck
+        name: coatcheck
+        entry: coatcheck scan
+        language: system
+        types: [text]
+```
+
+GitHub Actions：
+
+```yaml
+- uses: actions/setup-python@v5
+  with: { python-version: "3.12" }
+- run: pip install git+https://github.com/momo1061/coatcheck
+- run: coatcheck scan -q .
+```
+
+`mask` 不理会 `coatcheck:ignore`。要发给模型的文本可能来自他人，不能让它自己关掉脱敏。
+
+## 安全说明与局限
+
+使用前请读完这一节。
+
+- **映射文件以明文保存原始数据。** `coatcheck` 通过临时文件加重命名来写入，权限为 0600，崩溃时不会留下写了一半的文件。请把它当作凭据对待。`.gitignore` 已排除 `vault.json`。对话结束后请删除。
+- **它识别的是格式，不是语义。** 姓名、详细地址、公司名、病情等没有固定格式的内容不会被识别。已知的姓名请用 `--rule` 加进去，或在前面接一个命名实体识别步骤。即使所有数字都被遮住，自由文本仍可能指向某个具体的人。
+- **占位符会暴露类型和数量。** 模型能看出有两个手机号、一个邮箱，以及哪几处指的是同一个。
+- **证件与卡号只支持已知格式。** 身份证只校验 18 位（不含旧版 15 位）。Visa、Mastercard、Amex、JCB 和 6 开头号段之外的银行卡不会被识别。区号后没有分隔符的固话（`01062345678`）不识别，以免误匹配任意数字串。
+- **还原依赖模型保留占位符。** 大小写和空格的变化可以处理；如果模型把 `<PHONE_1>` 翻译、改写或删掉，就无法还原。请在提示里要求它原样抄写占位符。
+- **这不是合规认证。** 它减少的是离开你机器的数据量。是否满足《个人信息保护法》、GDPR 或你们自己的制度，需要另行判断。
+- **输入里自带的占位符。** 如果待脱敏文本里本来就有形如 `<PHONE_1>` 的内容，该编号会被预留，或被当作字面量包起来，不会被误认为是本工具生成的，也就不会被展开成真实数据。
+
+性能：约 1.5 MB 日志文本脱敏耗时约 0.5 秒（在共享的 Linux 沙箱里测得，仅供参考）。一批对抗性输入（超长数字串、`a.a.a.…`、没有结尾的 PEM 头、重复的 `password=`）都在线性时间内完成，测试里包含对应的计时检查。
+
+## 开发
+
+```bash
+pip install -e ".[test]"
+python -m pytest
+```
+
+测试里的校验位样例全部由算法生成而不是手写，既覆盖命中也覆盖误报，并对脱敏与还原的往返做模糊测试。
+
+## 作者
+
+[momo1061](https://github.com/momo1061) 与 Claude（Anthropic）。代码、测试和文档由 Claude 在与 momo1061 的一次协作中完成，项目方向由 momo1061 选定并负责发布。
+
+## 许可证
+
+MIT

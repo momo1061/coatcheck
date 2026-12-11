@@ -1,0 +1,26 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.8", "3.9", "3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -e ".[test]"
+      - run: python -m pytest -q
+      - name: CLI smoke test
+        run: |
+          echo "call 13800138000" | coatcheck mask -q -V "$RUNNER_TEMP/v.json" | tee "$RUNNER_TEMP/m.txt"
+          test "$(cat "$RUNNER_TEMP/m.txt")" = "call <PHONE_1>"
+          test "$(coatcheck restore -V "$RUNNER_TEMP/v.json" < "$RUNNER_TEMP/m.txt")" = "call 13800138000"

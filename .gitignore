@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.venv/
+venv/
+
+# A vault holds the ORIGINAL sensitive values in plain text. Never commit one.
+*.vault.json
+vault.json
+.coatcheck/

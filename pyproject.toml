@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "coatcheck"
+dynamic = ["version"]
+description = "Reversibly mask PII and secrets (incl. PRC ID cards, phones, bank cards, USCC) before sending text to an LLM, then restore them in the reply."
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "momo1061" }, { name = "Claude (Anthropic)" }]
+keywords = ["llm", "pii", "privacy", "redaction", "masking", "secrets", "dlp", "pre-commit", "china", "脱敏"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Security",
+    "Topic :: Text Processing",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/momo1061/coatcheck"
+Issues = "https://github.com/momo1061/coatcheck/issues"
+
+[project.scripts]
+coatcheck = "coatcheck.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "coatcheck.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+coatcheck = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"

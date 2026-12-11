@@ -1,0 +1,6 @@
+- id: coatcheck-scan
+  name: coatcheck (sensitive data scan)
+  description: Fail the commit if a staged file contains phone numbers, ID cards, bank cards, emails, IPs, API keys or passwords.
+  entry: coatcheck scan
+  language: python
+  types: [text]

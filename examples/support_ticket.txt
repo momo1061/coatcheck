@@ -1,0 +1,6 @@
+Customer: 张伟, phone 138-0013-8000 (backup +86 13900139000)
+Email: zhang.wei@example.com
+ID card: 110105199003071239
+Card on file: 4111 1111 1111 1111
+Server: 10.1.2.3, DB_URL=postgres://admin:S3cretPw@db.internal:5432/crm
+Issue: login fails since the last deploy. Please summarise and draft a reply.
