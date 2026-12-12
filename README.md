@@ -112,7 +112,22 @@ cc.vault.save("vault.json")                  # written atomically; mode 0600 on 
 cc = Coatcheck(vault=Vault.load("vault.json"))
 ```
 
-A runnable end-to-end demo with a fake model that lower-cases, spaces out and splits placeholders is in `examples/chat_roundtrip.py`.
+Two runnable demos.
+
+`examples/chat_roundtrip.py` needs no network and no key: a fake model lower-cases one placeholder, spaces out another, and splits a third across chunks, so you can watch restore keep up with a badly behaving model.
+
+`examples/openai_chat.py` talks to a real model over the OpenAI-compatible chat API using nothing but the standard library, and restores placeholders while the reply is still arriving:
+
+```bash
+export OPENAI_API_KEY=...            # any OpenAI-compatible key
+python examples/openai_chat.py "联系 13800138000 或 a@b.com，帮我回一条短信"
+
+# another provider, or a model running on your own machine:
+export OPENAI_BASE_URL=http://localhost:11434/v1
+export OPENAI_MODEL=qwen2.5:7b
+```
+
+The system prompt asks the model to hand every placeholder back verbatim. `--show-masked` prints exactly what was sent, and `-V vault.json` saves the mapping so the same reply can be restored again later.
 
 ## What it detects
 

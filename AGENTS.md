@@ -4,7 +4,7 @@
 
 > 写于 2026-12-11，作者 Claude，与 momo1061 一起完成。文中的数字都是当天实测的。之后代码会变，请以 `git log` 和你自己跑出来的结果为准，不要照抄这里的数字。
 >
-> 2026-12-12 接手补充：在 Windows 11 + CPython 3.13.7 上重跑了第 3 节，补了 Windows CI 矩阵和 `scripts/cli_smoke.py`，修掉了 BOM 往返（K2）以及两处只在 Windows 暴露的测试假设问题。随后按第 7 节做了 **E1**（`corpus/` 标注语料 + 精确率/召回率度量）、**E5**（`scan` 当 CI 门禁）、**K1/E6**（非 UTF-8 不再静默跳过）、**K6**（vault 乐观锁）、**K12**（Action 升到 checkout@v6 / setup-python@v7）、**K13**（mypy strict 接入 CI）、**E7**（K4/K9/K10，语料上的精确率 81.8% → 100%）。Linux 上的数字仍是 2026-12-11 的记录，我没有重跑。改动清单与新的实测数字见第 11 节。
+> 2026-12-12 接手补充：在 Windows 11 + CPython 3.13.7 上重跑了第 3 节，补了 Windows CI 矩阵和 `scripts/cli_smoke.py`，修掉了 BOM 往返（K2）以及两处只在 Windows 暴露的测试假设问题。随后按第 7 节做了 **E1**（`corpus/` 标注语料 + 精确率/召回率度量）、**E5**（`scan` 当 CI 门禁）、**K1/E6**（非 UTF-8 不再静默跳过）、**K6**（vault 乐观锁）、**K12**（Action 升到 checkout@v6 / setup-python@v7）、**K13**（mypy strict 接入 CI）、**E7**（K4/K9/K10，语料上的精确率 81.8% → 100%）、**E3**（`examples/openai_chat.py`，流式还原）。这些已提交推送，8 个 CI job 全部通过。Linux 上的数字仍是 2026-12-11 的记录，我没有重跑。改动清单与新的实测数字见第 11 节。
 
 ## 1. 这是什么
 
@@ -16,10 +16,10 @@ coatcheck 是零依赖的 Python 工具。把文本发给大模型之前，它�
 |---|---|---|
 | GitHub | https://github.com/momo1061/coatcheck ，`main` 在 `e9dae31`，比 tag `v0.1.0`（`addd2c2`）多一次交接提交 | `git log`、`git branch -vv` 实测 |
 | 推送 | 由 momo1061 在自己的 Windows 机器上完成（Actions 页面显示 pushed by momo1061）。沙箱里没有凭据，我从未推送过 | GitHub 页面 |
-| CI | 2026-12-11：`addd2c2` 第 1 次运行，6 个 job 全部成功，42 秒，ubuntu-22.04 上的 Python 3.8–3.13。2026-12-12 改成 8 个 job：ubuntu 6 个 + windows-latest 上 3.8 与 3.13；步骤除了 pytest 还有自扫描门禁、语料格式、语料质量对比、CLI smoke。**新矩阵还没在 Actions 上跑过** | 未登录查看运行页面，看不到日志 |
+| CI | 2026-12-11：`addd2c2` 第 1 次运行，6 个 job 成功，42 秒，ubuntu-22.04 上的 Python 3.8–3.13。2026-12-12 改成 8 个 job（ubuntu 3.8–3.13 加 windows-latest 的 3.8 与 3.13），步骤除了 pytest 还有自扫描门禁、语料格式、语料质量对比、mypy（仅 3.13）、CLI smoke。**第 1 次运行 8 个 job 全部通过**，含 Windows 两个和 `setup-python@v7` 装 Python 3.8 | momo1061 在 Actions 页面确认 |
 | 多版本测试 | Linux：213 个测试在 CPython 3.8.20、3.9.25、3.10.12、3.11.18、3.12.16、3.13.18 上全部通过 | 当时用 uv 在沙箱里跑的 |
-| 测试（Windows） | 257 passed, 1 skipped —— 跳过的是 `test_engine.py:273` 的 POSIX 权限测试。CPython 3.13.7 | `python -m pytest -q` 实测 |
-| 规模 | `src/` 1733 行，`tests/` 1514 行，`scripts/` 706 行。测试数 258：checksums 17、cli 60、detectors 123、engine 40、quality_metric 11、vault 7。另有 `corpus/` 下 10 个标注语料、共 37 个标注区间 | `wc -l`、`pytest --collect-only` |
+| 测试（Windows） | 260 passed, 1 skipped —— 跳过的是 `test_engine.py:273` 的 POSIX 权限测试。CPython 3.13.7 | `python -m pytest -q` 实测 |
+| 规模 | `src/` 1733 行，`tests/` 1637 行，`scripts/` 706 行，`examples/` 222 行。测试数 261：checksums 17、cli 60、detectors 123、engine 40、example_openai_chat 3、quality_metric 11、vault 7。另有 `corpus/` 下 10 个标注语料、共 37 个标注区间 | `wc -l`、`pytest --collect-only` |
 | PyPI | 没发布。2026-12-11 当天 `pip download coatcheck` 查不到，名字当时空着，之后可能被占 | 实测 |
 | 类型检查 | 2026-12-12 起接入 CI。配置在 `pyproject.toml` 的 `[tool.mypy]`（`strict = true`），只在 3.13 的 job 跑，因为 mypy 2.x 不再支持装在 3.8 上。`python -m mypy` 对 7 个源文件报 0 错误 | 实测 |
 | 未提交的文件 | 无。这一轮的改动已提交并推送为 `008c6a4`，见第 11 节 | `git status` |
@@ -30,7 +30,7 @@ coatcheck 是零依赖的 Python 工具。把文本发给大模型之前，它�
 
 ```bash
 git log --oneline -5 && git status
-pip install -e ".[test]" && python -m pytest -q      # Linux 应为 258 passed；Windows 应为 257 passed, 1 skipped
+pip install -e ".[test]" && python -m pytest -q      # Linux 应为 261 passed；Windows 应为 260 passed, 1 skipped
 python scripts/adversarial_check.py                    # 应为 70/70 payloads passed
 python scripts/cli_smoke.py                            # 应为 cli smoke: ok
 python scripts/measure_quality.py                      # 标注语料上的精确率/召回率；改动检测器前后都跑
@@ -53,6 +53,7 @@ python -m coatcheck scan -q --ignore-file .coatcheckignore --baseline .coatcheck
 | `tests/` | `_fixtures.py` 用算法生成合法的身份证、卡号、信用代码，不手写校验位；`test_quality_metric.py` 钉住 `scripts/measure_quality.py` 的匹配规则；`test_vault.py` 钉住 vault 的并发保护 |
 | `scripts/` | `adversarial_check.py` 测恶意输入的耗时，`measure_false_positives.py` 测误报率，`measure_quality.py` 在标注语料上测精确率与召回率（`--check` 校验语料，`--json` 存基线，`--compare` 抓退化），`cli_smoke.py` 用真实子进程跑一遍 CLI 的管道与 `-o` 文件往返并比较原始字节（CI 在 Linux 与 Windows 上都跑） |
 | `corpus/` | 标注语料：10 个多场景文本（工单、构建日志、`.env`、代码、聊天、访问日志、URL/请求头、纯数字干扰项、PEM、CRM 导出），敏感值用 `[[LABEL:value]]` 标记。`baseline.json` 是当前检测器的质量基线，`README.md` 讲标注原则——**按人的判断标注，不按工具当前行为标注** |
+| `examples/` | `chat_roundtrip.py` 用假模型演示脱敏→还原（离线）；`openai_chat.py` 用纯标准库接真实模型并边收边还原，支持任何 OpenAI 兼容端点 |
 | `.coatcheckignore` | 自扫描的排除表：`tests/`、`corpus/`、`examples/`、`scripts/` 与三份 Markdown。这些地方故意有样例数据 |
 | `.coatcheckbaseline.json` | 自扫描的基线：接受 `src/` 里 5 处 docstring 示例（2 个手机号样例、1 个邮箱样例、2 处 description 里的示例密码）。不含原值，只有哈希 |
 | `.pre-commit-hooks.yaml` | hook id 是 `coatcheck-scan`。已在临时仓库里用真实的 pre-commit 跑过 |
@@ -157,7 +158,7 @@ printf "Decimal('+35236450.6')\n" | coatcheck scan   # 现在 exit 0
 
 **K11.（2026-12-12 已解决）`coatcheck scan .` 扫自己的仓库会失败。** 当时没有排除目录或文件的选项，只有行内注释 `# coatcheck:ignore`。测试和 README 里全是样例数据，扫下来有 244 处命中（加了 `corpus/` 之后是 433 处），所以 README 里那个 GitHub Actions 示例在本仓库自己身上跑不过。现在有了 `--exclude`、`--ignore-file` 和 `--baseline`（见 E5），仓库里配了 `.coatcheckignore`（排除 tests/corpus/examples/scripts 与三份文档）和 `.coatcheckbaseline.json`（接受 `src/` 里 5 处 docstring 示例），CI 里已经在跑自扫描门禁。顺带把 `.pytest_cache`、`*.egg-info`、`*.dist-info` 加进了默认跳过的目录表。
 
-**K12.（2026-12-12 已解决）CI 用的 Action 版本偏旧。** 当时 `actions/checkout@v4` 和 `actions/setup-python@v5` 还在用已弃用的 Node 20。现在升到 `actions/checkout@v6` 和 `actions/setup-python@v7`（两个都是当时的最新主版本；GitHub 域名在这个环境里被 DNS 挡了，版本号是从 release 页面确认的）。**这次升级本身没在 Actions 上跑过**，第一次推上去要留意。
+**K12.（2026-12-12 已解决，已在 Actions 上验证）CI 用的 Action 版本偏旧。** 当时 `actions/checkout@v4` 和 `actions/setup-python@v5` 还在用已弃用的 Node 20。现在升到 `actions/checkout@v6` 和 `actions/setup-python@v7`（两个都是当时的最新主版本）。8 个 job 全部通过，`setup-python@v7` 装 Python 3.8 没有问题——这一点当时本地无法验证。
 
 **K13.（2026-12-12 已解决）没有类型检查，也没有在 CI 里跑。** 当时 `mypy --strict src/coatcheck` 报 7 个错（`vault.py` 的 `items` 缺返回注解 + 两处裸 `dict`；`cli.py` 的 `type: ignore` 没盖住 `reconfigure`、`List[dict]`、`return args.func(args)` 的 Any）。现在全部修掉了，`[tool.mypy]` 里开着 `strict = true`，`python -m mypy` 报 0 错误，CI 在 3.13 的 job 上跑。
 
@@ -186,7 +187,9 @@ printf "Decimal('+35236450.6')\n" | coatcheck scan   # 现在 exit 0
 
 **E2. 补上“没有固定格式”的一类。** 姓名、地址、公司名靠正则做不好。可加一个可选的 NER 后端（比如 spaCy 或一个本地小模型），检测到的实体走同一套占位符和 vault。默认安装必须保持零依赖，所以放进 `pip install coatcheck[ner]`。
 
-**E3. 一个真实的模型接入示例。** `examples/chat_roundtrip.py` 用的是假模型。加一个 `examples/openai_chat.py`：读入文本、脱敏、带上“请原样保留 `<标签_编号>`”的系统提示、流式接收、边收边还原。让人能在五分钟内跑通一次真的对话。
+**E3.（2026-12-12 完成）一个真实的模型接入示例。** `examples/chat_roundtrip.py` 用的是假模型。新增 `examples/openai_chat.py`：纯标准库（`urllib`，不引入 openai SDK），读入文本、`mask`、带上要求「原样保留 `<标签_编号>`」的系统提示、流式接收、**边收边还原**。默认连 `https://api.openai.com/v1`，可用 `OPENAI_BASE_URL` / `OPENAI_MODEL` 指向任何 OpenAI 兼容端点（本机 Ollama、其他服务商都行），所以五分钟能跑通，不必先有 OpenAI 账号。`-V vault.json` 存映射以便事后再次还原，`--show-masked` 打印模型实际看到的内容。
+
+关键是它真的覆盖了「流式还原」这条路径：`tests/test_example_openai_chat.py` 在本机起一个回环 HTTP 服务器，故意把 `<PHONE_1>` 拆成 `<PHO` + `NE_1>` 两个 SSE delta 发回去，断言输出里还原成真号码、模型收到的 user 消息里只有占位符、系统提示含保留要求。不需要网络也不需要真 key，CI 里也能跑（3 个测试）。
 
 **E4. 直接处理 JSON、YAML、CSV 和日志。** 对 JSON 按字符串值脱敏（键名可配置是否脱敏），还原时用 `restore_obj`，避免还原出的引号把 JSON 弄坏。CSV 按列。日志按行，这样一行出错不影响其他行。
 
@@ -309,7 +312,7 @@ printf "Decimal('+35236450.6')\n" | coatcheck scan   # 现在 exit 0
 
 改动点：`Vault.items()` 补返回注解 `ItemsView[str, Entry]`，`to_dict`/`from_dict` 的裸 `dict` 换成 `Dict[str, Any]`，`cmd_scan` 的 `List[dict]` 换成 `List[Dict[str, Any]]`，`main` 里把 `args.func` 先赋给 `Callable[[argparse.Namespace], int]`，`_utf8_streams` 改用 `getattr(s, "reconfigure", None)` 替掉那个没盖住错误的 `type: ignore`。
 
-**没验证的**：两个 Action 的新主版本没在 Actions 上跑过（这个环境访问不了 GitHub，版本号是从 release 页面确认的）。
+**已验证**：8 个 job 在 Actions 上全部通过，含 Windows 的 3.8 / 3.13 和 `setup-python@v7` 装 Python 3.8。这一步当时在本地无法验证。
 
 ### E7：降低误报（K4 / K9 / K10）
 
@@ -327,9 +330,18 @@ printf "Decimal('+35236450.6')\n" | coatcheck scan   # 现在 exit 0
 
 顺手把 README 里「长得像卡号的订单号不会被误伤」改成诚实的数字（随机 16 位仍有约 3% 被当卡号）——K8 没有修，但文档不该比实现更乐观。
 
+### E3：真实模型接入示例
+
+新增 `examples/openai_chat.py`（171 行，纯标准库）+ `tests/test_example_openai_chat.py`（3 个测试）。
+
+示例的关键不是"能调 API"，而是走通了**流式还原**这条路径：测试在本机起回环 HTTP 服务器，把 `<PHONE_1>` 拆成 `<PHO` + `NE_1>` 两个 SSE delta 发回去，断言拼回来还原成真号码。不需要网络、不需要真 key，CI 里也能跑。
+
+顺带支持了 `OPENAI_BASE_URL` / `OPENAI_MODEL`，所以任何 OpenAI 兼容端点（本机 Ollama、其他服务商）都能用——"五分钟跑通"不必先有 OpenAI 账号。
+
 ### 实测数字（Windows 11 / CPython 3.13.7）
 
-- `pytest -q`：**257 passed, 1 skipped**（跳过的是 `test_engine.py:273` 的 POSIX 权限测试）。共 258 个测试，比 Linux 上的 258 少一个（就是那个跳过项）。
+- `pytest -q`：**260 passed, 1 skipped**（跳过的是 `test_engine.py:273` 的 POSIX 权限测试）。共 261 个测试，比 Linux 上的 261 少一个（就是那个跳过项）。
+- `examples/openai_chat.py`：在回环假服务器上端到端通过，占位符被 SSE delta 切开仍能还原；3 个测试覆盖还原、未知占位符原样保留、缺 key 时的提示。
 - `scripts/measure_quality.py`：`corpus ok: 10 files, 37 labeled spans`；精确率 100.0%、召回率 97.3%、F1 98.6%。
 - `python -m mypy`：`Success: no issues found in 7 source files`。
 - 自扫描门禁：退出码 0；往 `src/` 塞一个 AWS key 后立刻变成退出码 1 并只报那一处。
@@ -352,6 +364,6 @@ printf "Decimal('+35236450.6')\n" | coatcheck scan   # 现在 exit 0
 
   另外 `.git` 里有两个当天凌晨 00:44–00:47 留下的陈旧锁（`HEAD.lock`、`index.lock`、`refs/heads/main.lock`、`objects/maintenance.lock`），导致 `git add`/`commit` 报 "File exists"。确认无 git 进程、且 `main.lock` 的内容与当前 ref 一致后才删的。下次遇到同样的报错先看时间戳：如果像刚才那样是个零字节或内容与 ref 相同的旧文件，直接删。
 
-- **CI 结果还没看到。** 新矩阵（8 个 job）、`actions/checkout@v6` / `actions/setup-python@v7`、自扫描门禁、语料门禁、mypy、新的 CLI smoke test 都是第一次在 Actions 上跑。最需要盯的是 `setup-python@v7` 还能不能装 Python 3.8 —— 本地无从验证。
+- **CI 已确认通过。** 8 个 job 全绿（ubuntu 3.8–3.13、windows-latest 3.8 与 3.13），包括自扫描门禁、语料门禁、mypy 和新的 CLI smoke test。`setup-python@v7` 装 Python 3.8 没问题。
 
 <!--END-->

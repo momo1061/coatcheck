@@ -112,7 +112,22 @@ cc.vault.save("vault.json")                  # 原子写入；POSIX 上权限 06
 cc = Coatcheck(vault=Vault.load("vault.json"))
 ```
 
-`examples/chat_roundtrip.py` 是一个可直接运行的完整演示：用一个假模型模拟真实模型的行为（改小写、加空格、把占位符切成两半输出）。
+两个可直接运行的示例。
+
+`examples/chat_roundtrip.py` 不需要网络也不需要 key：用一个假模型模拟真实模型的坏行为（一个占位符改成小写、一个塞进空格、一个被切成两半），用来观察还原能不能跟上。
+
+`examples/openai_chat.py` 用纯标准库接真实的模型（OpenAI 兼容的 chat 接口），并且**在回复还在到达时就完成还原**：
+
+```bash
+export OPENAI_API_KEY=...            # 任何 OpenAI 兼容的 key
+python examples/openai_chat.py "联系 13800138000 或 a@b.com，帮我回一条短信"
+
+# 换成别的服务商，或本机跑的模型：
+export OPENAI_BASE_URL=http://localhost:11434/v1
+export OPENAI_MODEL=qwen2.5:7b
+```
+
+系统提示会要求模型把每个占位符原样抄回来。`--show-masked` 打印模型实际看到的内容，`-V vault.json` 把映射保存下来，之后还能再还原同一条回复。
 
 ## 能识别什么
 
