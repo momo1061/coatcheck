@@ -4,7 +4,7 @@
 
 > 写于 2026-12-11，作者 Claude，与 momo1061 一起完成。文中的数字都是当天实测的。之后代码会变，请以 `git log` 和你自己跑出来的结果为准，不要照抄这里的数字。
 >
-> 2026-12-12 接手补充：在 Windows 11 + CPython 3.13.7 上重跑了第 3 节，补了 Windows CI 矩阵和 `scripts/cli_smoke.py`，修掉了 BOM 往返（K2）以及两处只在 Windows 暴露的测试假设问题。随后按第 7 节做了 **E1**（`corpus/` 标注语料 + 精确率/召回率度量）、**E5**（`scan` 当 CI 门禁）、**K1/E6**（非 UTF-8 不再静默跳过）、**K6**（vault 乐观锁）、**K12**（Action 升到 checkout@v6 / setup-python@v7）、**K13**（mypy strict 接入 CI）、**E7**（K4/K9/K10，语料上的精确率 81.8% → 100%）、**E3**（`examples/openai_chat.py`，流式还原）、**E4**（`--as json|csv|lines` 结构化输入）。这些已提交推送，8 个 CI job 全部通过。Linux 上的数字仍是 2026-12-11 的记录，我没有重跑。改动清单与新的实测数字见第 11 节。
+> 2026-12-12 接手补充：在 Windows 11 + CPython 3.13.7 上重跑了第 3 节，补了 Windows CI 矩阵和 `scripts/cli_smoke.py`，修掉了 BOM 往返（K2）以及两处只在 Windows 暴露的测试假设问题。随后按第 7 节做了 **E1**（`corpus/` 标注语料 + 精确率/召回率度量）、**E5**（`scan` 当 CI 门禁）、**K1/E6**（非 UTF-8 不再静默跳过）、**K6**（vault 乐观锁）、**K12**（Action 升到 checkout@v6 / setup-python@v7）、**K13**（mypy strict 接入 CI）、**E7**（K4/K9/K10，语料上的精确率 81.8% → 100%）、**E3**（`examples/openai_chat.py`，流式还原）、**E4**（`--as json|csv|lines` 结构化输入）、**E9**（tag 驱动的发布流水线，trusted publishing，版本 0.2.0）。Linux 上的数字仍是 2026-12-11 的记录，我没有重跑。改动清单与新的实测数字见第 11 节。
 
 ## 1. 这是什么
 
@@ -18,9 +18,10 @@ coatcheck 是零依赖的 Python 工具。把文本发给大模型之前，它�
 | 推送 | 由 momo1061 在自己的 Windows 机器上完成（Actions 页面显示 pushed by momo1061）。沙箱里没有凭据，我从未推送过 | GitHub 页面 |
 | CI | 2026-12-11：`addd2c2` 第 1 次运行，6 个 job 成功，42 秒，ubuntu-22.04 上的 Python 3.8–3.13。2026-12-12 改成 8 个 job（ubuntu 3.8–3.13 加 windows-latest 的 3.8 与 3.13），步骤除了 pytest 还有自扫描门禁、语料格式、语料质量对比、mypy（仅 3.13）、CLI smoke。**第 1 次运行 8 个 job 全部通过**，含 Windows 两个和 `setup-python@v7` 装 Python 3.8 | momo1061 在 Actions 页面确认 |
 | 多版本测试 | Linux：213 个测试在 CPython 3.8.20、3.9.25、3.10.12、3.11.18、3.12.16、3.13.18 上全部通过 | 当时用 uv 在沙箱里跑的 |
-| 测试（Windows） | 280 passed, 1 skipped —— 跳过的是 `test_engine.py:273` 的 POSIX 权限测试。CPython 3.13.7 | `python -m pytest -q` 实测 |
-| 规模 | `src/` 1970 行，`tests/` 1833 行，`scripts/` 760 行，`examples/` 222 行。测试数 281：checksums 17、cli 64、detectors 123、engine 40、example_openai_chat 3、quality_metric 11、structured 16、vault 7。另有 `corpus/` 下 10 个标注语料、共 37 个标注区间 | `wc -l`、`pytest --collect-only` |
-| PyPI | 没发布。2026-12-11 当天 `pip download coatcheck` 查不到，名字当时空着，之后可能被占 | 实测 |
+| 测试（Windows） | 281 passed, 1 skipped —— 跳过的是 `test_engine.py:273` 的 POSIX 权限测试。CPython 3.13.7 | `python -m pytest -q` 实测 |
+| 规模 | `src/` 1972 行，`tests/` 1836 行，`scripts/` 760 行，`examples/` 222 行。测试数 282：checksums 17、cli 64、detectors 124、engine 40、example_openai_chat 3、quality_metric 11、structured 16、vault 7。另有 `corpus/` 下 10 个标注语料、共 37 个标注区间 | `wc -l`、`pytest --collect-only` |
+| 版本 | `0.2.0`（`src/coatcheck/__init__.py`，pyproject 用 `dynamic = ["version"]` 从这里读） | 实测 |
+| PyPI | 发布流水线已就绪（`release.yml`，trusted publishing），版本 0.2.0，但**还没发布**：需要你确认 `coatcheck` 这个名字还在、在 PyPI 建好 trusted publisher、然后推 `v0.2.0` tag。2026-12-11 当天 `pip download coatcheck` 查不到，那时名字空着，之后可能被占 | 实测 + 未验证 |
 | 类型检查 | 2026-12-12 起接入 CI。配置在 `pyproject.toml` 的 `[tool.mypy]`（`strict = true`），只在 3.13 的 job 跑，因为 mypy 2.x 不再支持装在 3.8 上。`python -m mypy` 对 7 个源文件报 0 错误 | 实测 |
 | 未提交的文件 | 无。这一轮的改动已提交并推送为 `008c6a4`，见第 11 节 | `git status` |
 
@@ -30,7 +31,7 @@ coatcheck 是零依赖的 Python 工具。把文本发给大模型之前，它�
 
 ```bash
 git log --oneline -5 && git status
-pip install -e ".[test]" && python -m pytest -q      # Linux 应为 281 passed；Windows 应为 280 passed, 1 skipped
+pip install -e ".[test]" && python -m pytest -q      # Linux 应为 282 passed；Windows 应为 281 passed, 1 skipped
 python scripts/adversarial_check.py                    # 应为 70/70 payloads passed
 python scripts/cli_smoke.py                            # 应为 cli smoke: ok
 python scripts/measure_quality.py                      # 标注语料上的精确率/召回率；改动检测器前后都跑
@@ -57,6 +58,8 @@ python -m coatcheck scan -q --ignore-file .coatcheckignore --baseline .coatcheck
 | `examples/` | `chat_roundtrip.py` 用假模型演示脱敏→还原（离线）；`openai_chat.py` 用纯标准库接真实模型并边收边还原，支持任何 OpenAI 兼容端点 |
 | `.coatcheckignore` | 自扫描的排除表：`tests/`、`corpus/`、`examples/`、`scripts/` 与三份 Markdown。这些地方故意有样例数据 |
 | `.coatcheckbaseline.json` | 自扫描的基线：接受 `src/` 里 5 处 docstring 示例（2 个手机号样例、1 个邮箱样例、2 处 description 里的示例密码）。不含原值，只有哈希 |
+| `.github/workflows/release.yml` | tag `v*` 触发：重跑测试与两道门禁 → build → 核对 tag 与 `__version__` → trusted publishing 上传。仓库里不存 token |
+| `CHANGELOG.md` | 按版本记录变更，也进 sdist |
 | `.pre-commit-hooks.yaml` | hook id 是 `coatcheck-scan`。已在临时仓库里用真实的 pre-commit 跑过 |
 
 ## 5. 设计决定，以及为什么
@@ -228,7 +231,16 @@ printf "Decimal('+35236450.6')\n" | coatcheck scan   # 现在 exit 0
 
 **E8.（K6 部分 2026-12-12 完成）vault 的健壮性。** 乐观锁做完了（见 K6），`tests/test_vault.py` 有 7 个测试。**还没做**：可选的加密（用口令派生密钥，标准库就能做，不必引入依赖）、保存时的 fsync。加密要注意它与乐观锁的交互——`.gitattributes` 之外的二进制 vault 也要能算出稳定哈希。
 
-**E9.（部分 2026-12-12 完成）发布。** 发到 PyPI（发之前再确认一次名字还在）；打 tag 时用 GitHub Actions 构建并发布。`mypy --strict` 已经接进 CI（见 K13）；`adversarial_check.py` 还只在本地跑，没进 CI——它每种输入限时 30 秒，8 个 job 都跑一遍的成本偏高，可以考虑只在 ubuntu 的 3.13 job 上加一步。
+**E9.（2026-12-12 完成，实际发布要你操作）发布。** 四件事：
+
+- `adversarial_check.py` 接进 CI，只在 ubuntu 的 3.13 job 上跑：它 spawn 70 个子进程，而这几条正则不会因为平台或解释器版本而变，跑一遍足够。
+- 新增 `.github/workflows/release.yml`：tag `v*` 触发，先重跑 pytest、自扫描门禁、语料门禁，再 build，**核对 tag 与 `__version__` 一致之后**才上传。这一步不是形式主义——PyPI 不允许重复上传同一个版本号，版本对不上会把号烧掉。
+- 用 PyPI 的 trusted publishing（OIDC，`id-token: write` + `environment: pypi`），仓库里不存任何 token。
+- 版本升到 0.2.0，新增 `CHANGELOG.md`（也进 sdist），README 的安装说明改成 `pip install coatcheck`，pre-commit 示例的 `rev` 跟着升到 `v0.2.0`。
+
+**剩下三件事在 GitHub/PyPI 侧，我做不了**：确认 PyPI 上 `coatcheck` 这个名字还在（这个环境的网络访问不了 pypi.org）；在 PyPI 的 "Publishing" 页面建一个 trusted publisher，指向 `momo1061/coatcheck`、workflow `release.yml`、environment `pypi`；然后推 `v0.2.0` tag。
+
+写 workflow 时踩到一个坑值得记：版本核对那步一开始用 bash heredoc 嵌 Python，而 YAML 的 block scalar 会给 heredoc 内容加缩进，Python 收到缩进的 `import` 直接 `IndentationError`。改成 `python -c` 单行才安全——**在 YAML 里嵌多行 Python 要小心缩进**。
 
 **E10. 更多地区的格式。** 台湾、香港、澳门的证件，韩国和日本的电话号码，IBAN。每加一种，都要带校验位验证和一组“不该命中”的测试。不要只加正则。
 
@@ -355,9 +367,18 @@ printf "Decimal('+35236450.6')\n" | coatcheck scan   # 现在 exit 0
 
 CLI 测试又踩了一次平台陷阱：`Path.write_text("...\n")` 在 Windows 上写出 CRLF，而 `_csv_text` 忠实地保留了它，测试却断言 `\n`。改用 `write_bytes`。这已经是同一个坑的第三次（前两次是 `test_mask_then_restore_via_files` 和 BOM 那次），第 11 节那条"新增 CLI 测试请一律比较 bytes"的教训值得再读一遍。
 
+### E9：发布准备
+
+`adversarial_check.py` 接进 CI（ubuntu 3.13 一个 job）；新增 `release.yml`（tag 驱动、trusted publishing、版本号核对）；版本升到 0.2.0；新增 `CHANGELOG.md`；README 安装说明与 pre-commit 的 `rev` 跟着更新。本地用 `python -m build --no-isolation` 验证过：sdist 和 wheel 都能打出来，wheel 里有 `py.typed`、`structured.py` 和入口点，sdist 里有 examples 与 tests。
+
+自扫描门禁在这里立了一次功：新写的 `CHANGELOG.md` 没在 `.coatcheckignore` 里，第一版有一句 `` `pwd=None`-style ``，被 SECRET 检测器抓出 `` None`-style `` 这个"值"。两处都改了——检测器的尾部剥离集合加上反引号（文档里内联代码很常见），CHANGELOG 改成反引号后直接跟空格。改完语料质量没有变化，说明没顺带放宽检测。
+
+**还没做的**：真正的上传。这需要 PyPI 侧的配置和一个 tag，都不是我能在本地完成的。
+
 ### 实测数字（Windows 11 / CPython 3.13.7）
 
-- `pytest -q`：**280 passed, 1 skipped**（跳过的是 `test_engine.py:273` 的 POSIX 权限测试）。共 281 个测试，比 Linux 上的 281 少一个（就是那个跳过项）。
+- `pytest -q`：**281 passed, 1 skipped**（跳过的是 `test_engine.py:273` 的 POSIX 权限测试）。共 282 个测试，比 Linux 上的 282 少一个（就是那个跳过项）。
+- `python -m build --no-isolation`：`coatcheck-0.2.0.tar.gz` + `coatcheck-0.2.0-py3-none-any.whl`，退出码 0。构建时 setuptools 会警告 `License :: OSI Approved :: MIT License` 这个 classifier 已弃用（建议改用 SPDX 表达式），但**现在还不能改**：SPDX 的 `license = "MIT"` 需要 setuptools ≥ 77，而它不支持 Python 3.8，改了会让 3.8 用户装不上。等 3.8 下线再处理。
 - `scripts/cli_smoke.py`：`cli smoke: ok`，现在也覆盖 `--as json` 的往返（脱敏后的文档必须能被 `json.loads` 解析，还原后与原文件逐字节相同）。
 - `examples/openai_chat.py`：在回环假服务器上端到端通过，占位符被 SSE delta 切开仍能还原；3 个测试覆盖还原、未知占位符原样保留、缺 key 时的提示。
 - `scripts/measure_quality.py`：`corpus ok: 10 files, 37 labeled spans`；精确率 100.0%、召回率 97.3%、F1 98.6%。
@@ -374,7 +395,7 @@ CLI 测试又踩了一次平台陷阱：`Path.write_text("...\n")` 在 Windows �
 
 ### 没做
 
-- 还没做：E8 剩下的部分（vault 加密与 fsync）、E9 剩下的部分（PyPI 发布、把 `adversarial_check.py` 接进 CI）、E10（更多地区格式）、E11（性能）。K4/K9/K10 之外的误报（K8 的随机数字串概率）没有降低，那是校验位本身的代价。
+- 还没做：E8 剩下的部分（vault 加密与 fsync）、E9 的最后一步（实际发到 PyPI——需要你确认名字、在 PyPI 建 trusted publisher、推 `v0.2.0` tag）、E10（更多地区格式）、E11（性能）。K4/K9/K10 之外的误报（K8 的随机数字串概率）没有降低，那是校验位本身的代价。
 - 没跑 Linux 与 macOS 的测试，也没在 Actions 上验证新矩阵。
 - **已提交并推送**为 `008c6a4`：作者 `momo1061 <350358774+momo1061@users.noreply.github.com>`（从历史提交里取的，没有另外编），`Co-Authored-By: DeepSeek <noreply@deepseek.com>`。远端 `main` 与本地同步。
 

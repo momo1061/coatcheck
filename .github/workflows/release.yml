@@ -1,0 +1,49 @@
+name: release
+
+# Publishing is driven by a tag, never by a branch, so an ordinary commit cannot
+# push anything to PyPI.
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    # Trusted publishing: PyPI exchanges this OIDC token for a short-lived upload
+    # credential, so no API token has to be stored in the repository. PyPI must be
+    # told once, at https://pypi.org/manage/account/publishing/, that this
+    # repository and workflow are allowed to publish this project name.
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      # A tag should only ship something that passes its own gates. The tests
+      # workflow runs on main and on pull requests, not on tags, so repeat the
+      # cheap ones here rather than trusting that the tagged commit was green.
+      - run: python -m pip install -e ".[test]"
+      - run: python -m pytest -q
+      - name: Self-scan gate
+        run: python -m coatcheck scan -q --ignore-file .coatcheckignore --baseline .coatcheckbaseline.json .
+      - name: Labeled corpus quality
+        run: python scripts/measure_quality.py --compare corpus/baseline.json
+
+      - run: python -m pip install build
+      - run: python -m build
+
+      # PyPI does not allow re-uploading a version, so a stale __version__ burns
+      # that number forever. Fail before uploading instead. Kept as one-liners
+      # because a heredoc inside a YAML block scalar would arrive indented, which
+      # Python treats as a syntax error.
+      - name: Check that the package version matches the tag
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          built=$(python -c 'import glob,os;print(os.path.basename(glob.glob("dist/*.tar.gz")[0])[len("coatcheck-"):-len(".tar.gz")])')
+          echo "tag=$tag package=$built"
+          test "$tag" = "$built"
+
+      - uses: pypa/gh-action-pypi-publish@release/v1

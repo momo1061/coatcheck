@@ -37,6 +37,11 @@ jobs:
       - name: Type check
         if: matrix.python-version == '3.13'
         run: python -m mypy src/coatcheck
+      # The regex-timing guard from AGENTS.md section 8.5. Once is enough: it
+      # spawns 70 subprocesses, and the regexes do not vary by platform or version.
+      - name: Adversarial input timing
+        if: matrix.os == 'ubuntu-22.04' && matrix.python-version == '3.13'
+        run: python scripts/adversarial_check.py
       - name: Self-scan gate
         # The repository scans itself, exactly the way the README tells users to.
         # Sample data is excluded by .coatcheckignore; the handful of docstring

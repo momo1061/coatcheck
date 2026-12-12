@@ -26,9 +26,17 @@ Call <PHONE_1> or mail <EMAIL_1>          ──►  LLM  ──►  "Sure, I wi
 ## Install
 
 ```bash
-git clone https://github.com/momo1061/coatcheck && cd coatcheck
-pip install .
+pip install coatcheck
 ```
+
+From source instead, if you want the examples, the corpus or the scripts:
+
+```bash
+git clone https://github.com/momo1061/coatcheck && cd coatcheck
+pip install -e ".[test]"
+```
+
+Requires Python 3.8 or newer. No runtime dependencies.
 
 ## Command line
 
@@ -222,7 +230,7 @@ pre-commit, using this repository as the hook source:
 ```yaml
 repos:
   - repo: https://github.com/momo1061/coatcheck
-    rev: v0.1.0
+    rev: v0.2.0
     hooks:
       - id: coatcheck-scan
 ```

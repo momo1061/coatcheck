@@ -26,9 +26,17 @@
 ## 安装
 
 ```bash
-git clone https://github.com/momo1061/coatcheck && cd coatcheck
-pip install .
+pip install coatcheck
 ```
+
+想连示例、语料和脚本一起要，就从源码装：
+
+```bash
+git clone https://github.com/momo1061/coatcheck && cd coatcheck
+pip install -e ".[test]"
+```
+
+需要 Python 3.8 或更新。运行时零依赖。
 
 ## 命令行
 
@@ -222,7 +230,7 @@ pre-commit，以本仓库作为 hook 来源：
 ```yaml
 repos:
   - repo: https://github.com/momo1061/coatcheck
-    rev: v0.1.0
+    rev: v0.2.0
     hooks:
       - id: coatcheck-scan
 ```

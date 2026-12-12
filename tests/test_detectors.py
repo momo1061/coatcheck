@@ -341,6 +341,9 @@ def test_secret_assignment_positive(text, secret):
         "def read(self, name, pwd=None):",
         "def __init__(self, host, port, token=None):",
         "x = dict(password=None)",
+        # Backticks are how documentation writes these inline; the closing one must
+        # not ride along and defeat the None check.
+        "see `pwd=None` for the default",
     ],
 )
 def test_secret_assignment_negative(text):

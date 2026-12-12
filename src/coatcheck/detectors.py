@@ -408,8 +408,10 @@ def _assign_valid(text: str, m: "re.Match[str]") -> bool:
     v = m.group(2)
     # Trailing punctuation means the value stopped at a bracket or separator inside a
     # larger expression: "def read(self, name, pwd=None)" yields "None):". Compare the
-    # bare word, or every "=None)" in a function signature reads as a password.
-    core = v.rstrip(")]}:;,. \t\"'")
+    # bare word, or every "=None)" in a function signature reads as a password. The
+    # backtick is here for the same reason: docs write `pwd=None` inline, and the
+    # closing backtick would otherwise ride along and defeat the None check.
+    core = v.rstrip(")]}:;,. \t\"'`")
     low = core.lower()
     if low in _NOT_LITERAL or set(core) <= set("*xX.-_"):
         return False
