@@ -129,6 +129,34 @@ export OPENAI_MODEL=qwen2.5:7b
 
 The system prompt asks the model to hand every placeholder back verbatim. `--show-masked` prints exactly what was sent, and `-V vault.json` saves the mapping so the same reply can be restored again later.
 
+## Structured input: JSON, CSV, logs
+
+Free text can be masked in place. JSON cannot: a restored value containing a quote or a backslash would end the string early and corrupt everything after it. Pass `--as` and the document stays valid:
+
+```bash
+coatcheck mask    --as json config.json -V vault.json -o masked.json
+coatcheck restore --as json reply.json  -V vault.json -o restored.json
+
+coatcheck mask --as csv export.csv -V vault.json
+coatcheck mask --as lines app.log  -V vault.json
+```
+
+The same helpers are available from Python:
+
+```python
+from coatcheck import Coatcheck, mask_json, restore_json
+
+cc = Coatcheck()
+masked = mask_json(open("config.json", encoding="utf-8").read(), cc)  # values only
+reply = restore_json(model_reply, cc)                                 # stays valid JSON
+```
+
+Three things worth knowing:
+
+- **`--as json`** decodes each string, changes it and re-encodes it, so a value containing a quote comes back properly escaped. Only strings that actually change are re-encoded, so indentation and key order survive untouched. Object keys are left alone unless you pass `--mask-keys`.
+- **`--as csv`** re-serializes through the csv module, which normalizes quoting: a cell that gains a comma after restoring comes back wrapped in quotes.
+- **`--as lines`** treats each line on its own, so one awkward line cannot affect the rest. The cost is that structures spanning lines are invisible — a PEM private key block is *not* found in this mode. Use the default text mode for input that might contain one.
+
 ## What it detects
 
 | Label | Detects | Validation |

@@ -15,6 +15,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set,
 from . import __version__
 from .detectors import BUILTIN_DETECTORS, Detector, Finding
 from .engine import BRACKETS, Coatcheck, line_col, redact
+from .structured import mask_csv, mask_json, mask_lines, restore_csv, restore_json, restore_lines
 from .vault import Vault, VaultConflict
 
 EXIT_OK, EXIT_FOUND, EXIT_ERROR = 0, 1, 2
@@ -68,6 +69,7 @@ MSG: Dict[str, Dict[str, str]] = {
         "baseline_bad": "cannot read baseline {path}: {err}",
         "baseline_summary": "{known} finding(s) already in the baseline, {new} new",
         "need_baseline": "--update-baseline needs --baseline FILE",
+        "structured_bad": "cannot treat the input as {fmt}: {err}",
         "vault_warn": "warning: the vault contains the original values in plain text; keep it private and out of git",
         "vault_conflict": "the vault {path} changed while this command was running, so nothing was written. Re-run the command so it reads the latest vault.",
         "dir_none": "{path}: nothing to scan",
@@ -94,6 +96,7 @@ MSG: Dict[str, Dict[str, str]] = {
         "baseline_bad": "无法读取基线文件 {path}：{err}",
         "baseline_summary": "基线中已有 {known} 处，新增 {new} 处",
         "need_baseline": "--update-baseline 需要同时给出 --baseline FILE",
+        "structured_bad": "无法把输入当作 {fmt} 处理：{err}",
         "vault_warn": "警告：映射文件以明文保存原始数据，请妥善保管，不要提交到 git",
         "vault_conflict": "映射文件 {path} 在本次命令运行期间被改动了，因此没有写入任何内容。请重新运行，让它读到最新的映射。",
         "dir_none": "{path}：没有可扫描的文件",
@@ -316,6 +319,32 @@ def load_vault(cli: Cli, path: Optional[str], must_exist: bool) -> Vault:
 # --------------------------------------------------------------------------- #
 
 
+def _apply_mask(cc: Coatcheck, text: str, fmt: str, mask_keys: bool) -> str:
+    try:
+        if fmt == "json":
+            return mask_json(text, cc, mask_keys=mask_keys)
+        if fmt == "csv":
+            return mask_csv(text, cc)
+        if fmt == "lines":
+            return mask_lines(text, cc)
+    except ValueError as exc:
+        raise _Fail("structured_bad", fmt=fmt, err=exc)
+    return cc.mask(text)
+
+
+def _apply_restore(cc: Coatcheck, text: str, fmt: str) -> str:
+    try:
+        if fmt == "json":
+            return restore_json(text, cc)
+        if fmt == "csv":
+            return restore_csv(text, cc)
+        if fmt == "lines":
+            return restore_lines(text, cc)
+    except ValueError as exc:
+        raise _Fail("structured_bad", fmt=fmt, err=exc)
+    return cc.restore(text)
+
+
 def cmd_mask(args: argparse.Namespace) -> int:
     cli: Cli = args.cli
     vault_path = args.vault or os.environ.get("COATCHECK_VAULT")
@@ -324,7 +353,7 @@ def cmd_mask(args: argparse.Namespace) -> int:
     cc = build_engine(args, vault)
     text = read_text(cli, args.file)
     n = len(cc.scan(text))
-    masked = cc.mask(text)
+    masked = _apply_mask(cc, text, args.as_format, args.mask_keys)
     assert vault_path
     vault.save(vault_path)  # save first: output without a vault cannot be undone
     write_text(masked, args.output, _has_bom(args.file))
@@ -425,7 +454,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
             sys.stdout.buffer.flush()
         return EXIT_OK
     text = read_text(cli, args.file)
-    restored = cc.restore(text)
+    restored = _apply_restore(cc, text, args.as_format)
     write_text(restored, args.output, _has_bom(args.file))
     if not args.quiet:
         known = len(_ANY_PLACEHOLDER[args.brackets].findall(text))
@@ -573,6 +602,8 @@ HELP = {
         "baseline": "ignore findings already listed in this baseline file; only new ones fail",
         "update_baseline": "rewrite the baseline file from the current findings and exit 0",
         "skip_unreadable": "do not fail when files are not UTF-8; they are still reported as not scanned",
+        "as_format": "read the input as: text (default), json, csv, or lines (one record per line, for logs)",
+        "mask_keys": "with --as json, mask object keys as well as values",
         "lang": "message language (default: from LANG)",
     },
     "zh": {
@@ -599,6 +630,8 @@ HELP = {
         "baseline": "忽略基线文件中已登记的命中，只有新增的才导致失败",
         "update_baseline": "用当前命中重写基线文件，并正常退出",
         "skip_unreadable": "文件不是 UTF-8 时不算失败（仍会提示这些文件没有被扫描）",
+        "as_format": "按什么格式读输入：text（默认）、json、csv、lines（每行一条记录，用于日志）",
+        "mask_keys": "配合 --as json 使用：连对象的键名一起脱敏",
         "lang": "提示语言（默认根据 LANG 判断）",
     },
 }
@@ -625,6 +658,8 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
     sp.add_argument("file", nargs="?", default="-", help=h["file"])
     sp.add_argument("-V", "--vault", metavar="FILE", help=h["vault"])
     sp.add_argument("-o", "--output", metavar="FILE", help=h["output"])
+    sp.add_argument("--as", dest="as_format", choices=("text", "json", "csv", "lines"), default="text", help=h["as_format"])
+    sp.add_argument("--mask-keys", action="store_true", help=h["mask_keys"])
     sp.add_argument("--brackets", choices=sorted(BRACKETS), default="angle", help=h["brackets"])
     sp.add_argument("--merge-variants", action="store_true", help=h["merge"])
     common(sp)
@@ -634,8 +669,9 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
     sp.add_argument("file", nargs="?", default="-", help=h["file"])
     sp.add_argument("-V", "--vault", metavar="FILE", help=h["vault"])
     sp.add_argument("-o", "--output", metavar="FILE", help=h["output"])
+    sp.add_argument("--as", dest="as_format", choices=("text", "json", "csv", "lines"), default="text", help=h["as_format"])
     sp.add_argument("--brackets", choices=sorted(BRACKETS), default="angle", help=h["brackets"])
-    sp.set_defaults(only=None, skip=None, allow=None, allow_file=None, rule=None)
+    sp.set_defaults(only=None, skip=None, allow=None, allow_file=None, rule=None, mask_keys=False)
     common(sp, detect=False)
     sp.set_defaults(func=cmd_restore)
 

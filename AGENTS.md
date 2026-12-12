@@ -4,7 +4,7 @@
 
 > 写于 2026-12-11，作者 Claude，与 momo1061 一起完成。文中的数字都是当天实测的。之后代码会变，请以 `git log` 和你自己跑出来的结果为准，不要照抄这里的数字。
 >
-> 2026-12-12 接手补充：在 Windows 11 + CPython 3.13.7 上重跑了第 3 节，补了 Windows CI 矩阵和 `scripts/cli_smoke.py`，修掉了 BOM 往返（K2）以及两处只在 Windows 暴露的测试假设问题。随后按第 7 节做了 **E1**（`corpus/` 标注语料 + 精确率/召回率度量）、**E5**（`scan` 当 CI 门禁）、**K1/E6**（非 UTF-8 不再静默跳过）、**K6**（vault 乐观锁）、**K12**（Action 升到 checkout@v6 / setup-python@v7）、**K13**（mypy strict 接入 CI）、**E7**（K4/K9/K10，语料上的精确率 81.8% → 100%）、**E3**（`examples/openai_chat.py`，流式还原）。这些已提交推送，8 个 CI job 全部通过。Linux 上的数字仍是 2026-12-11 的记录，我没有重跑。改动清单与新的实测数字见第 11 节。
+> 2026-12-12 接手补充：在 Windows 11 + CPython 3.13.7 上重跑了第 3 节，补了 Windows CI 矩阵和 `scripts/cli_smoke.py`，修掉了 BOM 往返（K2）以及两处只在 Windows 暴露的测试假设问题。随后按第 7 节做了 **E1**（`corpus/` 标注语料 + 精确率/召回率度量）、**E5**（`scan` 当 CI 门禁）、**K1/E6**（非 UTF-8 不再静默跳过）、**K6**（vault 乐观锁）、**K12**（Action 升到 checkout@v6 / setup-python@v7）、**K13**（mypy strict 接入 CI）、**E7**（K4/K9/K10，语料上的精确率 81.8% → 100%）、**E3**（`examples/openai_chat.py`，流式还原）、**E4**（`--as json|csv|lines` 结构化输入）。这些已提交推送，8 个 CI job 全部通过。Linux 上的数字仍是 2026-12-11 的记录，我没有重跑。改动清单与新的实测数字见第 11 节。
 
 ## 1. 这是什么
 
@@ -18,8 +18,8 @@ coatcheck 是零依赖的 Python 工具。把文本发给大模型之前，它�
 | 推送 | 由 momo1061 在自己的 Windows 机器上完成（Actions 页面显示 pushed by momo1061）。沙箱里没有凭据，我从未推送过 | GitHub 页面 |
 | CI | 2026-12-11：`addd2c2` 第 1 次运行，6 个 job 成功，42 秒，ubuntu-22.04 上的 Python 3.8–3.13。2026-12-12 改成 8 个 job（ubuntu 3.8–3.13 加 windows-latest 的 3.8 与 3.13），步骤除了 pytest 还有自扫描门禁、语料格式、语料质量对比、mypy（仅 3.13）、CLI smoke。**第 1 次运行 8 个 job 全部通过**，含 Windows 两个和 `setup-python@v7` 装 Python 3.8 | momo1061 在 Actions 页面确认 |
 | 多版本测试 | Linux：213 个测试在 CPython 3.8.20、3.9.25、3.10.12、3.11.18、3.12.16、3.13.18 上全部通过 | 当时用 uv 在沙箱里跑的 |
-| 测试（Windows） | 260 passed, 1 skipped —— 跳过的是 `test_engine.py:273` 的 POSIX 权限测试。CPython 3.13.7 | `python -m pytest -q` 实测 |
-| 规模 | `src/` 1733 行，`tests/` 1637 行，`scripts/` 706 行，`examples/` 222 行。测试数 261：checksums 17、cli 60、detectors 123、engine 40、example_openai_chat 3、quality_metric 11、vault 7。另有 `corpus/` 下 10 个标注语料、共 37 个标注区间 | `wc -l`、`pytest --collect-only` |
+| 测试（Windows） | 280 passed, 1 skipped —— 跳过的是 `test_engine.py:273` 的 POSIX 权限测试。CPython 3.13.7 | `python -m pytest -q` 实测 |
+| 规模 | `src/` 1970 行，`tests/` 1833 行，`scripts/` 760 行，`examples/` 222 行。测试数 281：checksums 17、cli 64、detectors 123、engine 40、example_openai_chat 3、quality_metric 11、structured 16、vault 7。另有 `corpus/` 下 10 个标注语料、共 37 个标注区间 | `wc -l`、`pytest --collect-only` |
 | PyPI | 没发布。2026-12-11 当天 `pip download coatcheck` 查不到，名字当时空着，之后可能被占 | 实测 |
 | 类型检查 | 2026-12-12 起接入 CI。配置在 `pyproject.toml` 的 `[tool.mypy]`（`strict = true`），只在 3.13 的 job 跑，因为 mypy 2.x 不再支持装在 3.8 上。`python -m mypy` 对 7 个源文件报 0 错误 | 实测 |
 | 未提交的文件 | 无。这一轮的改动已提交并推送为 `008c6a4`，见第 11 节 | `git status` |
@@ -30,7 +30,7 @@ coatcheck 是零依赖的 Python 工具。把文本发给大模型之前，它�
 
 ```bash
 git log --oneline -5 && git status
-pip install -e ".[test]" && python -m pytest -q      # Linux 应为 261 passed；Windows 应为 260 passed, 1 skipped
+pip install -e ".[test]" && python -m pytest -q      # Linux 应为 281 passed；Windows 应为 280 passed, 1 skipped
 python scripts/adversarial_check.py                    # 应为 70/70 payloads passed
 python scripts/cli_smoke.py                            # 应为 cli smoke: ok
 python scripts/measure_quality.py                      # 标注语料上的精确率/召回率；改动检测器前后都跑
@@ -48,6 +48,7 @@ python -m coatcheck scan -q --ignore-file .coatcheckignore --baseline .coatcheck
 | `src/coatcheck/checksums.py` | `luhn_ok`、`cn_id_ok`、`uscc_ok` 及生成校验位的 `cn_id_check_char`、`uscc_check_char` |
 | `src/coatcheck/detectors.py` | `Detector`（正则、优先级、校验函数、归一化函数）、`Finding`、全部内置检测器、`BUILTIN_DETECTORS` 列表、`_PemDetector`（线性时间的 PEM 扫描）、`LABEL_RE` |
 | `src/coatcheck/engine.py` | `Coatcheck`（`scan`、`mask`、`restore`、`restore_obj`、`stream_restorer`）、`StreamRestorer`、`resolve_overlaps`、`redact`、`BRACKETS`、`LITERAL` |
+| `src/coatcheck/structured.py` | 结构化输入：`mask_json` / `restore_json`（逐个 JSON 字符串解码→改动→重编码，保持文档格式）、`mask_csv` / `restore_csv`（按单元格）、`mask_lines` / `restore_lines`（逐行隔离）。CLI 侧是 `mask/restore --as json\|csv\|lines` |
 | `src/coatcheck/vault.py` | `Vault`（`issue`、`reserve`、`track`、`save`、`load`）、`VaultConflict`（并发写入的乐观锁）。文件格式是 JSON，带 `"coatcheck_vault": 1` |
 | `src/coatcheck/cli.py` | `mask`、`restore`、`scan`、`labels` 四个子命令。`MSG` 和 `HELP` 两个字典存放中英文文案。退出码：0 正常，1 `scan` 发现内容，2 出错 |
 | `tests/` | `_fixtures.py` 用算法生成合法的身份证、卡号、信用代码，不手写校验位；`test_quality_metric.py` 钉住 `scripts/measure_quality.py` 的匹配规则；`test_vault.py` 钉住 vault 的并发保护 |
@@ -191,7 +192,15 @@ printf "Decimal('+35236450.6')\n" | coatcheck scan   # 现在 exit 0
 
 关键是它真的覆盖了「流式还原」这条路径：`tests/test_example_openai_chat.py` 在本机起一个回环 HTTP 服务器，故意把 `<PHONE_1>` 拆成 `<PHO` + `NE_1>` 两个 SSE delta 发回去，断言输出里还原成真号码、模型收到的 user 消息里只有占位符、系统提示含保留要求。不需要网络也不需要真 key，CI 里也能跑（3 个测试）。
 
-**E4. 直接处理 JSON、YAML、CSV 和日志。** 对 JSON 按字符串值脱敏（键名可配置是否脱敏），还原时用 `restore_obj`，避免还原出的引号把 JSON 弄坏。CSV 按列。日志按行，这样一行出错不影响其他行。
+**E4.（JSON / CSV / 日志部分 2026-12-12 完成）直接处理结构化输入。** `src/coatcheck/structured.py` + CLI 的 `mask/restore --as json|csv|lines`，17 个测试。
+
+三种格式各有取舍，都写进了 docstring 和 README：
+
+- **JSON**：每个字符串**解码→改动→重编码**。这是踩了坑之后定下来的做法：一开始图省事在原始字面量上替换（占位符不需要转义，看起来更保格式），结果 vault 里存进了转义形式 `pa\"ss`，还原时又被转义一次变成 `pa\\\"ss`。只有真的被改动的字符串才重编码，所以缩进和键顺序不变；键名默认不动，要动用 `--mask-keys`。
+- **CSV**：走 `csv` 模块按单元格处理，引号风格会被规范化（还原后含逗号的格子自动加引号）。换行符按原文的 `\r\n` / `\n` 保留。
+- **lines**：逐行隔离，一旦某行出问题不影响其他行。代价是跨行结构看不见——PEM 私钥块在这个模式下**不会**被识别，有测试专门钉住这个"已知取舍"。
+
+**YAML 没做**：标准库没有 YAML 解析器，真要支持就得引入依赖，违反零依赖约束。YAML 里最常见的 `key: value` 单行值用 `--as lines` 已经能处理；需要完整 YAML 语义的话，把解析后的值传进 `mask()` 更合适。
 
 **E5.（2026-12-12 完成）让 `scan` 能当 CI 门禁用。** 加了三个参数，都能用 `coatcheck scan --help` 看到中英文说明：
 
@@ -338,9 +347,18 @@ printf "Decimal('+35236450.6')\n" | coatcheck scan   # 现在 exit 0
 
 顺带支持了 `OPENAI_BASE_URL` / `OPENAI_MODEL`，所以任何 OpenAI 兼容端点（本机 Ollama、其他服务商）都能用——"五分钟跑通"不必先有 OpenAI 账号。
 
+### E4：结构化输入（JSON / CSV / 日志）
+
+新增 `src/coatcheck/structured.py`（约 200 行）、CLI 的 `--as json|csv|lines`、`tests/test_structured.py` 16 个测试，`cli_smoke.py` 也加了一段 JSON 往返检查。
+
+最值得记的是一个被修掉的错误做法：最初让 `mask_json` 在原始字面量上直接替换，理由是"占位符不需要转义，这样能保住所有格式"。结果是带引号的值以转义形式进了 vault（`pa\"ss`），`restore_json` 再转义一次变成 `pa\\\"ss`——**看起来更保格式，其实是错的**。改成「解码 → 改动 → 重编码」才正确。正确性优先于格式保真，这条和文档里那句"保住可逆"是一回事。
+
+CLI 测试又踩了一次平台陷阱：`Path.write_text("...\n")` 在 Windows 上写出 CRLF，而 `_csv_text` 忠实地保留了它，测试却断言 `\n`。改用 `write_bytes`。这已经是同一个坑的第三次（前两次是 `test_mask_then_restore_via_files` 和 BOM 那次），第 11 节那条"新增 CLI 测试请一律比较 bytes"的教训值得再读一遍。
+
 ### 实测数字（Windows 11 / CPython 3.13.7）
 
-- `pytest -q`：**260 passed, 1 skipped**（跳过的是 `test_engine.py:273` 的 POSIX 权限测试）。共 261 个测试，比 Linux 上的 261 少一个（就是那个跳过项）。
+- `pytest -q`：**280 passed, 1 skipped**（跳过的是 `test_engine.py:273` 的 POSIX 权限测试）。共 281 个测试，比 Linux 上的 281 少一个（就是那个跳过项）。
+- `scripts/cli_smoke.py`：`cli smoke: ok`，现在也覆盖 `--as json` 的往返（脱敏后的文档必须能被 `json.loads` 解析，还原后与原文件逐字节相同）。
 - `examples/openai_chat.py`：在回环假服务器上端到端通过，占位符被 SSE delta 切开仍能还原；3 个测试覆盖还原、未知占位符原样保留、缺 key 时的提示。
 - `scripts/measure_quality.py`：`corpus ok: 10 files, 37 labeled spans`；精确率 100.0%、召回率 97.3%、F1 98.6%。
 - `python -m mypy`：`Success: no issues found in 7 source files`。

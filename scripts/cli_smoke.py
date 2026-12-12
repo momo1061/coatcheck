@@ -13,6 +13,7 @@ where line endings and path separators differ.
 Usage: python scripts/cli_smoke.py
 """
 
+import json
 import shutil
 import subprocess
 import sys
@@ -93,6 +94,27 @@ def main():
         r = run(["scan", "-q", str(masked_path)])
         if r.returncode != 0:
             return fail(f"masked output is not scan-clean: {r.stdout.decode('utf-8', 'replace')}")
+
+        # 4. Structured input: a JSON document must stay parseable at every step and
+        # come back byte-identical, which is what --as json exists for.
+        doc = tmp_path / "doc.json"
+        doc.write_bytes(b'{\n  "phone": "13800138000",\n  "note": "ok"\n}\n')
+        masked_doc = tmp_path / "doc.masked.json"
+        back_doc = tmp_path / "doc.back.json"
+        json_vault = str(tmp_path / "jv.json")
+        for args in (
+            ["mask", "-q", "--as", "json", str(doc), "-V", json_vault, "-o", str(masked_doc)],
+            ["restore", "-q", "--as", "json", str(masked_doc), "-V", json_vault, "-o", str(back_doc)],
+        ):
+            r = run(args)
+            if r.returncode != 0:
+                return fail(f"{args[0]} --as json exited {r.returncode}: {r.stderr.decode('utf-8', 'replace')}")
+        try:
+            json.loads(masked_doc.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            return fail(f"masked JSON is not parseable: {exc}")
+        if back_doc.read_bytes() != doc.read_bytes():
+            return fail("json round-trip changed the bytes")
 
     print("cli smoke: ok")
     return 0

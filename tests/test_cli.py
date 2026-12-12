@@ -456,3 +456,52 @@ def test_mask_refuses_a_binary_input_instead_of_mangling_it(tmp_path):
     r = run(["mask", str(img), "-V", str(tmp_path / "v.json")])
     assert r.returncode == 2
     assert b"binary" in r.stderr
+
+
+# --- structured input: --as json / csv / lines ---------------------------------
+
+
+def test_mask_and_restore_json_via_cli(tmp_path):
+    src = tmp_path / "in.json"
+    original = '{\n  "phone": "13800138000",\n  "note": "ok"\n}'
+    src.write_bytes(original.encode("utf-8"))
+    vault = str(tmp_path / "v.json")
+    masked = tmp_path / "m.json"
+    back = tmp_path / "back.json"
+
+    r = run(["mask", "-q", "--as", "json", str(src), "-V", vault, "-o", str(masked)])
+    assert r.returncode == 0, r.stderr
+    text = masked.read_text(encoding="utf-8")
+    assert '"phone": "<PHONE_1>"' in text
+    assert json.loads(text)["note"] == "ok"  # still valid JSON
+
+    r = run(["restore", "-q", "--as", "json", str(masked), "-V", vault, "-o", str(back)])
+    assert r.returncode == 0, r.stderr
+    assert back.read_bytes() == src.read_bytes()
+
+
+def test_mask_json_reports_invalid_input(tmp_path):
+    src = tmp_path / "bad.json"
+    src.write_text('{"a": "oops}', encoding="utf-8")
+    r = run(["mask", "-q", "--as", "json", str(src), "-V", str(tmp_path / "v.json")])
+    assert r.returncode == 2
+    assert b"json" in r.stderr.lower()
+
+
+def test_mask_csv_via_cli(tmp_path):
+    src = tmp_path / "in.csv"
+    # write_bytes: Path.write_text translates "\n" to CRLF on Windows, and then the
+    # preserved line ending would be CRLF for reasons that have nothing to do with
+    # the code under test.
+    src.write_bytes(b"name,phone\nalice,13800138000\n")
+    r = run(["mask", "-q", "--as", "csv", str(src), "-V", str(tmp_path / "v.json")])
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.decode("utf-8") == "name,phone\nalice,<PHONE_1>\n"
+
+
+def test_mask_lines_via_cli_keeps_crlf(tmp_path):
+    src = tmp_path / "in.log"
+    src.write_bytes(b"a 13800138000\r\nb nothing\r\n")
+    r = run(["mask", "-q", "--as", "lines", str(src), "-V", str(tmp_path / "v.json")])
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == b"a <PHONE_1>\r\nb nothing\r\n"

@@ -129,6 +129,34 @@ export OPENAI_MODEL=qwen2.5:7b
 
 系统提示会要求模型把每个占位符原样抄回来。`--show-masked` 打印模型实际看到的内容，`-V vault.json` 把映射保存下来，之后还能再还原同一条回复。
 
+## 结构化输入：JSON、CSV、日志
+
+自由文本可以就地替换。JSON 不行：如果还原出的值里带引号或反斜杠，会提前结束字符串、把后面全弄坏。加 `--as` 后文档会被保持合法：
+
+```bash
+coatcheck mask    --as json config.json -V vault.json -o masked.json
+coatcheck restore --as json reply.json  -V vault.json -o restored.json
+
+coatcheck mask --as csv export.csv -V vault.json
+coatcheck mask --as lines app.log  -V vault.json
+```
+
+Python 侧有同一套函数：
+
+```python
+from coatcheck import Coatcheck, mask_json, restore_json
+
+cc = Coatcheck()
+masked = mask_json(open("config.json", encoding="utf-8").read(), cc)  # 只动值，不动键
+reply = restore_json(model_reply, cc)                                 # 结果仍是合法 JSON
+```
+
+三点值得知道：
+
+- **`--as json`** 会把每个字符串解码、改动、再编码，所以带引号的值能被正确转义回来。只有**真的被改动**的字符串才会重新编码，缩进和键顺序不受影响。键名默认不动，要动请加 `--mask-keys`。
+- **`--as csv`** 通过 csv 模块重新序列化，引号风格会被规范化：某个单元格在还原后含有逗号，会被自动加上引号。
+- **`--as lines`** 逐行独立处理，一行出问题不影响其他行。代价是跨行结构看不见——PEM 私钥块在这个模式下**不会**被识别，可能含有私钥的输入请用默认的文本模式。
+
 ## 能识别什么
 
 | 类型 | 识别内容 | 校验方式 |

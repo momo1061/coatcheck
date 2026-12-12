@@ -10,6 +10,14 @@ from .engine import (
     redact,
     restore,
 )
+from .structured import (
+    mask_csv,
+    mask_json,
+    mask_lines,
+    restore_csv,
+    restore_json,
+    restore_lines,
+)
 from .vault import Vault, VaultConflict
 
 __version__ = "0.1.0"
@@ -26,7 +34,13 @@ __all__ = [
     "all_labels",
     "line_col",
     "mask",
+    "mask_csv",
+    "mask_json",
+    "mask_lines",
     "redact",
     "restore",
+    "restore_csv",
+    "restore_json",
+    "restore_lines",
     "__version__",
 ]
