@@ -61,6 +61,15 @@ def test_international_phone_requires_plus():
     assert hits("v+1 2", "PHONE") == []
 
 
+def test_international_phone_does_not_swallow_a_decimal_point():
+    # A lone dot with a one- or two-digit tail reads as a decimal point, which is
+    # arithmetic rather than a phone grouping (AGENTS.md K10).
+    assert hits("Decimal('+35236450.6')", "PHONE") == []
+    assert hits("x = +35236450.6", "PHONE") == []
+    # Real numbers group in threes, so several dots are still a phone number.
+    assert hits("call +1.555.123.4567", "PHONE") == ["+1.555.123.4567"]
+
+
 def test_landline_and_400():
     assert hits("tel 010-62345678", "TEL") == ["010-62345678"]
     assert hits("tel (021) 62345678", "TEL") == ["(021) 62345678"]
@@ -201,10 +210,33 @@ def test_ipv4():
 
 @pytest.mark.parametrize(
     "text",
-    ["127.0.0.1", "0.0.0.0", "255.255.255.255", "Chrome/120.0.0.0", "1.2.3", "256.1.1.1", "1.2.3.4.5", "x1.2.3.4"],
+    [
+        "127.0.0.1",
+        "0.0.0.0",
+        "255.255.255.255",
+        "Chrome/120.0.0.0",
+        "1.2.3",
+        "256.1.1.1",
+        "1.2.3.4.5",
+        "x1.2.3.4",
+        # A version or build number is not an address (AGENTS.md K4).
+        "version 10.1.2.3",
+        "build 2.0.1.5",
+        "upgrade to version 2.0.1.5",
+        "1.2.3.4-release",
+        "shipped v10.1.2.3",
+        # RFC 5737 reserves these three ranges for documentation and examples.
+        "192.0.2.1",
+        "198.51.100.7",
+        "203.0.113.42",
+    ],
 )
 def test_ipv4_negative(text):
     assert hits(text, "IP") == []
+
+
+def test_a_real_address_beside_a_version_word_is_still_an_address():
+    assert hits("version 1.0 on host 10.1.2.3", "IP") == ["10.1.2.3"]
 
 
 def test_ipv6():
@@ -304,10 +336,19 @@ def test_secret_assignment_positive(text, secret):
         "password=short",  # < 6 chars
         "password: str",
         "def f(password: SecretStr)",
+        # Default arguments are not secrets. The trailing bracket used to slip past
+        # the None check, so "pwd=None):" was reported as the value (AGENTS.md K9).
+        "def read(self, name, pwd=None):",
+        "def __init__(self, host, port, token=None):",
+        "x = dict(password=None)",
     ],
 )
 def test_secret_assignment_negative(text):
     assert hits(text, "SECRET") == []
+
+
+def test_a_real_password_inside_a_call_is_still_a_secret():
+    assert hits("connect(password=hunter2hunter2)", "SECRET") == ["hunter2hunter2"]
 
 
 # --- overlaps, options -----------------------------------------------------------------

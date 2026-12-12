@@ -4,20 +4,44 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import fnmatch
+import hashlib
 import json
 import os
 import re
 import sys
-from typing import Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from . import __version__
-from .detectors import BUILTIN_DETECTORS, Detector
+from .detectors import BUILTIN_DETECTORS, Detector, Finding
 from .engine import BRACKETS, Coatcheck, line_col, redact
-from .vault import Vault
+from .vault import Vault, VaultConflict
 
 EXIT_OK, EXIT_FOUND, EXIT_ERROR = 0, 1, 2
+BASELINE_VERSION = 1
 
-_SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", ".tox", ".mypy_cache"}
+# Directories that never hold source you meant to scan. Glob patterns are allowed so
+# per-package output like "coatcheck.egg-info" is covered without listing each name.
+_SKIP_DIR_GLOBS = (
+    ".git",
+    ".hg",
+    ".svn",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".tox",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".eggs",
+    "*.egg-info",
+    "*.dist-info",
+)
+
+
+def _is_vendor_dir(name: str) -> bool:
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in _SKIP_DIR_GLOBS)
 
 # --------------------------------------------------------------------------- #
 # messages (zh / en)
@@ -30,6 +54,8 @@ MSG: Dict[str, Dict[str, str]] = {
         "vault_bad": "cannot read vault {path}: {err}",
         "read_fail": "cannot read {path}: {err}",
         "not_utf8": "{path}: not valid UTF-8, skipped",
+        "binary_file": "{path}: looks like a binary file, not text",
+        "unreadable_skipped": "{n} file(s) could not be read as UTF-8 and were NOT scanned: {examples}. Pass --skip-unreadable to accept this, or convert them first.",
         "bad_rule": "bad --rule {rule!r}: {err}",
         "bad_label": "{err}",
         "masked": "masked {n} value(s) into {k} placeholder(s); vault: {path}",
@@ -37,7 +63,13 @@ MSG: Dict[str, Dict[str, str]] = {
         "unknown_ph": "note: {n} placeholder(s) not in the vault were left as they are: {ids}",
         "scan_none": "no sensitive data found in {n} file(s)",
         "scan_found": "{n} finding(s) in {f} file(s). Add '# coatcheck:ignore' to a line to accept it.",
+        "baseline_written": "baseline written: {n} finding(s) into {path}",
+        "baseline_missing": "baseline file not found: {path} (create it with --update-baseline)",
+        "baseline_bad": "cannot read baseline {path}: {err}",
+        "baseline_summary": "{known} finding(s) already in the baseline, {new} new",
+        "need_baseline": "--update-baseline needs --baseline FILE",
         "vault_warn": "warning: the vault contains the original values in plain text; keep it private and out of git",
+        "vault_conflict": "the vault {path} changed while this command was running, so nothing was written. Re-run the command so it reads the latest vault.",
         "dir_none": "{path}: nothing to scan",
         "labels_head": "Built-in labels:",
         "unreadable_stdin": "stdin is not valid UTF-8",
@@ -48,6 +80,8 @@ MSG: Dict[str, Dict[str, str]] = {
         "vault_bad": "无法读取映射文件 {path}：{err}",
         "read_fail": "无法读取 {path}：{err}",
         "not_utf8": "{path}：不是有效的 UTF-8，已跳过",
+        "binary_file": "{path}：看起来是二进制文件，不是文本",
+        "unreadable_skipped": "有 {n} 个文件无法按 UTF-8 读取，**没有**被扫描：{examples}。若要接受这一点，请加 --skip-unreadable；或先把它们转成 UTF-8。",
         "bad_rule": "--rule {rule!r} 无效：{err}",
         "bad_label": "{err}",
         "masked": "已脱敏 {n} 处，共 {k} 个占位符；映射文件：{path}",
@@ -55,7 +89,13 @@ MSG: Dict[str, Dict[str, str]] = {
         "unknown_ph": "提示：有 {n} 个占位符不在映射文件中，已原样保留：{ids}",
         "scan_none": "在 {n} 个文件中未发现敏感信息",
         "scan_found": "在 {f} 个文件中发现 {n} 处敏感信息。若确认无需处理，可在该行加上 '# coatcheck:ignore'。",
+        "baseline_written": "已写入基线：{n} 处敏感信息 -> {path}",
+        "baseline_missing": "找不到基线文件：{path}（用 --update-baseline 生成）",
+        "baseline_bad": "无法读取基线文件 {path}：{err}",
+        "baseline_summary": "基线中已有 {known} 处，新增 {new} 处",
+        "need_baseline": "--update-baseline 需要同时给出 --baseline FILE",
         "vault_warn": "警告：映射文件以明文保存原始数据，请妥善保管，不要提交到 git",
+        "vault_conflict": "映射文件 {path} 在本次命令运行期间被改动了，因此没有写入任何内容。请重新运行，让它读到最新的映射。",
         "dir_none": "{path}：没有可扫描的文件",
         "labels_head": "内置类型：",
         "unreadable_stdin": "标准输入不是有效的 UTF-8",
@@ -96,10 +136,27 @@ class Cli:
 
 def _utf8_streams() -> None:
     for s in (sys.stderr, sys.stdout):
+        # getattr rather than s.reconfigure: the declared type of sys.stdout is
+        # TextIO, which has no reconfigure, and a null type: ignore would rot. This
+        # also covers swapped-in streams (StringIO in tests) that lack the method.
+        reconfigure = getattr(s, "reconfigure", None)
+        if reconfigure is None:
+            continue
         try:
-            s.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+            reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
+
+
+def _looks_binary(data: bytes) -> bool:
+    """A NUL byte means binary rather than text, for practical purposes.
+
+    Cheap and good enough. It also classifies UTF-16 text as binary, which is the
+    same outcome that code had before (it failed to decode and was skipped); the
+    case that matters here is a GBK or Latin-1 file, which has no NULs and is now
+    reported instead of vanishing.
+    """
+    return b"\x00" in data
 
 
 def read_text(cli: Cli, path: str) -> str:
@@ -113,14 +170,36 @@ def read_text(cli: Cli, path: str) -> str:
             data = f.read()
     except OSError as exc:
         raise _Fail("read_fail", path=path, err=exc.strerror or exc)
+    if _looks_binary(data):
+        raise _Fail("binary_file", path=path)
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise _Fail("not_utf8", path=path)
 
 
-def write_text(text: str, out: Optional[str]) -> None:
+def _has_bom(path: str) -> bool:
+    """True if a named input file starts with a UTF-8 BOM.
+
+    read_text decodes with utf-8-sig, which strips the BOM. mask and restore have
+    to put it back on output, or a BOM-bearing file cannot round-trip byte for byte
+    (AGENTS.md K2). Windows editors write this BOM by default, so it is the common
+    case there rather than an exotic one. Stdin is decoded as plain utf-8, so a BOM
+    arriving through a pipe stays in the text and needs no special handling.
+    """
+    if path == "-":
+        return False
+    try:
+        with open(path, "rb") as f:
+            return f.read(len(codecs.BOM_UTF8)) == codecs.BOM_UTF8
+    except OSError:
+        return False
+
+
+def write_text(text: str, out: Optional[str], bom: bool = False) -> None:
     data = text.encode("utf-8")
+    if bom:
+        data = codecs.BOM_UTF8 + data
     if out in (None, "-"):
         sys.stdout.buffer.write(data)
         sys.stdout.buffer.flush()
@@ -135,17 +214,50 @@ class _Fail(Exception):
         self.key, self.kw = key, kw
 
 
-def iter_files(paths: Sequence[str]) -> Iterator[Tuple[str, bool]]:
-    """Yield (path, explicit). Directories are walked; hidden/vendor dirs skipped."""
+def _norm(path: str) -> str:
+    """Forward slashes, so ignore patterns mean the same thing on every platform."""
+    return path.replace(os.sep, "/")
+
+
+def _is_excluded(rel: str, name: str, patterns: Sequence[str]) -> bool:
+    """True if a path, or its basename, matches any exclude glob.
+
+    Matching is case-sensitive on purpose, so a pattern means the same thing on
+    Windows and Linux. A pattern without wildcards also matches anything *under*
+    that name, so ``--exclude tests`` skips the whole tests/ tree.
+    """
+    rel = _norm(rel)
+    for pat in patterns:
+        pat = _norm(pat)
+        if fnmatch.fnmatchcase(rel, pat) or fnmatch.fnmatchcase(name, pat):
+            return True
+        if rel.startswith(pat.rstrip("/") + "/"):
+            return True
+    return False
+
+
+def iter_files(paths: Sequence[str], exclude: Sequence[str] = ()) -> Iterator[Tuple[str, bool]]:
+    """Yield (path, explicit). Directories are walked; vendor dirs and excluded paths skipped."""
     for p in paths:
         if p == "-":
             yield p, True
         elif os.path.isdir(p):
             for root, dirs, files in os.walk(p):
-                dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
+                rel_root = os.path.relpath(root, p)
+                if rel_root == os.curdir:
+                    rel_root = ""
+                dirs[:] = sorted(
+                    d
+                    for d in dirs
+                    if not _is_vendor_dir(d)
+                    and not _is_excluded(os.path.join(rel_root, d) if rel_root else d, d, exclude)
+                )
                 for name in sorted(files):
+                    rel = os.path.join(rel_root, name) if rel_root else name
+                    if _is_excluded(rel, name, exclude):
+                        continue
                     yield os.path.join(root, name), False
-        else:
+        elif not _is_excluded(p, os.path.basename(p), exclude):
             yield p, True
 
 
@@ -188,7 +300,11 @@ def load_vault(cli: Cli, path: Optional[str], must_exist: bool) -> Vault:
     if not os.path.exists(path):
         if must_exist:
             raise _Fail("vault_missing", path=path)
-        return Vault()
+        vault = Vault()
+        # Remember that there was no file here, so that a second process creating it
+        # first is caught instead of silently overwritten.
+        vault.track(path)
+        return vault
     try:
         return Vault.load(path)
     except (OSError, ValueError) as exc:
@@ -211,7 +327,7 @@ def cmd_mask(args: argparse.Namespace) -> int:
     masked = cc.mask(text)
     assert vault_path
     vault.save(vault_path)  # save first: output without a vault cannot be undone
-    write_text(masked, args.output)
+    write_text(masked, args.output, _has_bom(args.file))
     if not args.quiet:
         cli.info("masked", n=n, k=len(vault) - before, path=vault_path)
         if before == 0 and len(vault):
@@ -223,6 +339,63 @@ _ANY_PLACEHOLDER = {
     name: re.compile(re.escape(o) + r"\s*([A-Za-z][A-Za-z0-9_]*_\d+)\s*" + re.escape(c))
     for name, (o, c) in BRACKETS.items()
 }
+
+
+def _stable_path(path: str) -> str:
+    """Path for a baseline id: relative to the cwd when possible, absolute otherwise.
+
+    os.path.relpath raises ValueError on Windows when the target and the cwd sit on
+    different drives, which happens as soon as you scan a temp directory from a repo
+    on another drive. Prefer the relative form because it survives moving the tree
+    between machines; fall back rather than crashing the scan.
+    """
+    try:
+        return _norm(os.path.relpath(path))
+    except ValueError:
+        return _norm(os.path.abspath(path))
+
+
+def _baseline_id(path: str, f: Finding) -> str:
+    """A stable handle for one finding, safe to write into a committed file.
+
+    The value itself is never stored: it is the sensitive thing, and a baseline is
+    meant to be checked in. A hash of the normalized value is enough to recognize
+    the same secret on the next run and cannot be turned back into the original.
+    The line number is deliberately not part of the id, because it drifts whenever
+    anyone edits the file above the finding.
+
+    Fields are joined with '|' rather than a colon on purpose: joining them with
+    colons makes a line that reads like a key/value assignment, which the secret
+    detector flags, and then the baseline reports its own contents.
+    """
+    key = f.key or f.value
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    return f"{_stable_path(path)}|{f.label}|{digest}"
+
+
+def _load_baseline(cli: Cli, path: str) -> Set[str]:
+    if not os.path.exists(path):
+        raise _Fail("baseline_missing", path=path)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as exc:
+        raise _Fail("baseline_bad", path=path, err=exc)
+    if not isinstance(data, dict) or data.get("coatcheck_baseline") != BASELINE_VERSION:
+        raise _Fail("baseline_bad", path=path, err="not a coatcheck baseline")
+    ids = data.get("findings")
+    if not isinstance(ids, list):
+        raise _Fail("baseline_bad", path=path, err="missing 'findings' list")
+    return {str(i) for i in ids}
+
+
+def _save_baseline(path: str, ids: Sequence[str]) -> None:
+    payload = {"coatcheck_baseline": BASELINE_VERSION, "findings": sorted(set(ids))}
+    # LF everywhere: the file is committed, and .gitattributes normalizes to LF, so
+    # writing CRLF on Windows would leave the tree permanently dirty after each run.
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+        f.write("\n")
 
 
 def cmd_restore(args: argparse.Namespace) -> int:
@@ -253,7 +426,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
         return EXIT_OK
     text = read_text(cli, args.file)
     restored = cc.restore(text)
-    write_text(restored, args.output)
+    write_text(restored, args.output, _has_bom(args.file))
     if not args.quiet:
         known = len(_ANY_PLACEHOLDER[args.brackets].findall(text))
         unknown = sorted({m.upper() for m in _ANY_PLACEHOLDER[args.brackets].findall(restored)})
@@ -266,34 +439,96 @@ def cmd_restore(args: argparse.Namespace) -> int:
 
 def cmd_scan(args: argparse.Namespace) -> int:
     cli: Cli = args.cli
+    if args.update_baseline and not args.baseline:
+        raise _Fail("need_baseline")
     cc = build_engine(args)
-    rows: List[dict] = []
+    exclude: List[str] = list(args.exclude or [])
+    if args.ignore_file:
+        for line in read_text(cli, args.ignore_file).splitlines():
+            entry = line.strip()
+            if entry and not entry.startswith("#"):
+                exclude.append(entry)
+
+    rows: List[Dict[str, Any]] = []
     files = 0
-    for path, explicit in iter_files(args.paths):
+    unreadable: List[str] = []
+    # The baseline file is bookkeeping, not source: never scan it, or it reports
+    # its own contents back at you.
+    skip_abs = os.path.abspath(args.baseline) if args.baseline else None
+    for path, explicit in iter_files(args.paths, exclude):
+        if skip_abs is not None and path != "-" and os.path.abspath(path) == skip_abs:
+            continue
         try:
             text = read_text(cli, path)
         except _Fail as exc:
-            if explicit or exc.key != "not_utf8":
-                cli.err(exc.key, **exc.kw)
-                if explicit and exc.key != "not_utf8":
+            if exc.key == "binary_file":
+                # A binary file found while walking a tree is simply not text we can
+                # check. Naming one explicitly is a user mistake worth reporting.
+                if explicit:
+                    cli.err(exc.key, **exc.kw)
                     return EXIT_ERROR
+                continue
+            if exc.key == "not_utf8":
+                # Text we could not decode. Silently skipping it would let a whole
+                # GBK directory pass as "clean", which is the K1 bug.
+                unreadable.append(path)
+                if explicit:
+                    cli.err(exc.key, **exc.kw)
+                continue
+            cli.err(exc.key, **exc.kw)
+            if explicit:
+                return EXIT_ERROR
             continue
         files += 1
         findings = cc.scan(text, honor_ignore=True)
         for f, (ln, col) in zip(findings, line_col(text, [f.start for f in findings])):
-            rows.append({"path": "<stdin>" if path == "-" else path, "line": ln, "col": col, "label": f.label, "match": redact(f)})
+            rows.append(
+                {
+                    "path": "<stdin>" if path == "-" else path,
+                    "line": ln,
+                    "col": col,
+                    "label": f.label,
+                    "match": redact(f),
+                    # Stdin has no stable identity across runs, so it never matches a baseline.
+                    "id": None if path == "-" else _baseline_id(path, f),
+                }
+            )
+
+    known: Optional[Set[str]] = None
+    if args.baseline:
+        if args.update_baseline:
+            _save_baseline(args.baseline, [r["id"] for r in rows if r["id"]])
+            if not args.quiet:
+                cli.info("baseline_written", n=len(rows), path=args.baseline)
+            return EXIT_OK
+        known = _load_baseline(cli, args.baseline)
+
+    shown = rows if known is None else [r for r in rows if r["id"] is None or r["id"] not in known]
+
     if args.format == "json":
-        json.dump(rows, sys.stdout, ensure_ascii=False, indent=2)
+        json.dump(shown, sys.stdout, ensure_ascii=False, indent=2)
         sys.stdout.write("\n")
     else:
-        for r in rows:
+        for r in shown:
             print(f"{r['path']}:{r['line']}:{r['col']}: {r['label']} {r['match']}")
     if not args.quiet and args.format == "text":
-        if rows:
-            cli.info("scan_found", n=len(rows), f=len({r["path"] for r in rows}))
-        else:
+        if known is not None:
+            cli.info("baseline_summary", known=len(rows) - len(shown), new=len(shown))
+        elif shown:
+            cli.info("scan_found", n=len(shown), f=len({r["path"] for r in shown}))
+        elif not unreadable:
+            # Saying "nothing found" while some files were never opened is the exact
+            # misleading report K1 was about, so stay quiet and let the warning below
+            # be the last word.
             cli.info("scan_none", n=files)
-    return EXIT_FOUND if rows else EXIT_OK
+    if unreadable:
+        # Not gated on --quiet: this one changes what the exit code means, so hiding
+        # it would be exactly the silent pass that K1 was about.
+        examples = ", ".join(unreadable[:3]) + (", ..." if len(unreadable) > 3 else "")
+        cli.err("unreadable_skipped", n=len(unreadable), examples=examples)
+        if not args.skip_unreadable:
+            return EXIT_ERROR
+    return EXIT_FOUND if shown else EXIT_OK
 
 
 def cmd_labels(args: argparse.Namespace) -> int:
@@ -333,6 +568,11 @@ HELP = {
         "merge": "give case/format variants of one value (same email in other case, phone with or without spaces) one placeholder; restore then returns the first form seen",
         "quiet": "no summary on stderr",
         "format": "output format",
+        "exclude": "skip paths matching this glob, case-sensitive (repeatable, e.g. tests or *.md)",
+        "ignore_file": "file with one exclude glob per line (# starts a comment)",
+        "baseline": "ignore findings already listed in this baseline file; only new ones fail",
+        "update_baseline": "rewrite the baseline file from the current findings and exit 0",
+        "skip_unreadable": "do not fail when files are not UTF-8; they are still reported as not scanned",
         "lang": "message language (default: from LANG)",
     },
     "zh": {
@@ -354,6 +594,11 @@ HELP = {
         "merge": "同一实体的不同写法（大小写不同的邮箱、带/不带空格的手机号）共用一个占位符；还原时使用最先出现的写法",
         "quiet": "不在 stderr 输出统计信息",
         "format": "输出格式",
+        "exclude": "跳过匹配该通配符的路径，区分大小写（可重复，如 tests 或 *.md）",
+        "ignore_file": "忽略文件，每行一个排除通配符（# 开头为注释）",
+        "baseline": "忽略基线文件中已登记的命中，只有新增的才导致失败",
+        "update_baseline": "用当前命中重写基线文件，并正常退出",
+        "skip_unreadable": "文件不是 UTF-8 时不算失败（仍会提示这些文件没有被扫描）",
         "lang": "提示语言（默认根据 LANG 判断）",
     },
 }
@@ -397,6 +642,11 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
     sp = sub.add_parser("scan", help=h["scan"], description=h["scan"])
     sp.add_argument("paths", nargs="*", default=["-"], help=h["paths"])
     sp.add_argument("--format", choices=("text", "json"), default="text", help=h["format"])
+    sp.add_argument("--exclude", action="append", metavar="GLOB", help=h["exclude"])
+    sp.add_argument("--ignore-file", metavar="FILE", help=h["ignore_file"])
+    sp.add_argument("--baseline", metavar="FILE", help=h["baseline"])
+    sp.add_argument("--update-baseline", action="store_true", help=h["update_baseline"])
+    sp.add_argument("--skip-unreadable", action="store_true", help=h["skip_unreadable"])
     common(sp)
     sp.set_defaults(func=cmd_scan)
 
@@ -415,10 +665,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser(lang).parse_args(argv)
     cli = Cli(lang)
     args.cli = cli
+    func: Callable[[argparse.Namespace], int] = args.func
     try:
-        return args.func(args)
+        return func(args)
     except _Fail as exc:
         cli.err(exc.key, **exc.kw)
+        return EXIT_ERROR
+    except VaultConflict as exc:
+        cli.err("vault_conflict", path=exc.path)
         return EXIT_ERROR
     except BrokenPipeError:
         return EXIT_OK

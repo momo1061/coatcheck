@@ -7,20 +7,49 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-22.04
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-22.04]
         python-version: ["3.8", "3.9", "3.10", "3.11", "3.12", "3.13"]
+        # Windows gets only the oldest and newest supported interpreters: the point
+        # is to cover the platform (path separators, newline translation, chmod
+        # being a no-op), not to re-run every interpreter. Back-fill a version here
+        # if a Windows-only regression ever needs narrowing down.
+        include:
+          - os: windows-latest
+            python-version: "3.8"
+          - os: windows-latest
+            python-version: "3.13"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install -e ".[test]"
       - run: python -m pytest -q
+      # mypy only on the newest interpreter: it no longer installs on 3.8, and the
+      # settings live in pyproject.toml ([tool.mypy] strict = true).
+      - name: Install type checker
+        if: matrix.python-version == '3.13'
+        run: python -m pip install -e ".[typecheck]"
+      - name: Type check
+        if: matrix.python-version == '3.13'
+        run: python -m mypy src/coatcheck
+      - name: Self-scan gate
+        # The repository scans itself, exactly the way the README tells users to.
+        # Sample data is excluded by .coatcheckignore; the handful of docstring
+        # examples are accepted in the baseline. Anything new fails.
+        run: python -m coatcheck scan -q --ignore-file .coatcheckignore --baseline .coatcheckbaseline.json .
+      # Two separate steps, so the log distinguishes "the corpus is malformed"
+      # from "a detector got worse", and so neither depends on shell operators.
+      - name: Corpus format
+        run: python scripts/measure_quality.py --check
+      - name: Labeled corpus quality
+        # Any change that increases false positives or misses for a label fails
+        # here. Deliberate improvements do not fail; re-save the baseline instead
+        # (see corpus/README.md).
+        run: python scripts/measure_quality.py --compare corpus/baseline.json
       - name: CLI smoke test
-        run: |
-          echo "call 13800138000" | coatcheck mask -q -V "$RUNNER_TEMP/v.json" | tee "$RUNNER_TEMP/m.txt"
-          test "$(cat "$RUNNER_TEMP/m.txt")" = "call <PHONE_1>"
-          test "$(coatcheck restore -V "$RUNNER_TEMP/v.json" < "$RUNNER_TEMP/m.txt")" = "call 13800138000"
+        run: python scripts/cli_smoke.py

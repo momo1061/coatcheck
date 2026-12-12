@@ -1,0 +1,15 @@
+class Connection:
+    def __init__(self, host, port, token=None):
+        self.host = host
+        self.port = port
+        self.token = token
+
+    def read(self, name, pwd=None):
+        """Read a named value; pwd=None means no authentication."""
+        return self._fetch(name, pwd)
+
+def connect(dsn, passwd=''):
+    return Socket(dsn)
+
+# Fixture for the local emulator. Not a real credential.
+DEV_KEY = "[[API_KEY:sk-ant-test-000000000000000000000000]]"

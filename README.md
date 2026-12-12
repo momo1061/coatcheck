@@ -18,7 +18,7 @@ Call <PHONE_1> or mail <EMAIL_1>          ──►  LLM  ──►  "Sure, I wi
 
 - **Reversible.** Placeholders map back to the exact original text, byte for byte. A fuzz test checks this on random input.
 - **Understands mainland China data.** Resident ID numbers (date and ISO 7064 check digit), mobile and landline numbers, bank cards (issuer range and Luhn), Unified Social Credit Codes (GB 32100 check digit), licence plates including new-energy plates.
-- **Few false positives.** Anything with a check digit is validated, so an order number that merely looks like a card number is left alone. Variable names such as `password = new_password` are not reported as secrets.
+- **Few false positives.** Anything with a check digit is validated, so most look-alikes are rejected. That lowers the odds rather than removing them: a random 16-digit number still passes the card checks about 3% of the time, so a stray order number is occasionally flagged. Version strings and documentation addresses are no longer reported as IPs. Variable names such as `password = new_password` are not reported as secrets.
 - **Works on streams.** A placeholder split across two chunks (`<PHO` + `NE_1>`) is restored correctly, so you can restore while the model is still typing.
 - **Tolerates model reformatting.** `< phone_1 >` and `<Phone_1>` are restored too. Placeholders the vault does not know are left as they are.
 - **No dependencies.** Pure standard library, Python 3.8+. One CLI, one importable library.
@@ -108,7 +108,7 @@ cc = Coatcheck(
 )
 cc.mask("张伟 (E123456) 登录自 10.1.2.3")   # '<PERSON_1> (<EMPLOYEE_ID_1>) 登录自 10.1.2.3'
 
-cc.vault.save("vault.json")                  # written atomically, mode 0600
+cc.vault.save("vault.json")                  # written atomically; mode 0600 on POSIX
 cc = Coatcheck(vault=Vault.load("vault.json"))
 ```
 
@@ -143,7 +143,36 @@ src/seed.py:12:20: PHONE 13*******00
 src/config.py:5:14: SECRET [hidden, 8 chars]
 ```
 
-It prints the position and a shortened form, never the value. Credentials are shown only as a length. Add `# coatcheck:ignore` to a line to accept it. `--format json` gives machine-readable output. Directories are walked recursively, skipping `.git`, `node_modules`, virtualenvs and files that are not UTF-8.
+It prints the position and a shortened form, never the value. Credentials are shown only as a length. Add `# coatcheck:ignore` to a line to accept it. `--format json` gives machine-readable output. Directories are walked recursively, skipping `.git`, `node_modules`, virtualenvs and build metadata. Binary files are ignored.
+
+Files that are text but **not UTF-8** (a GBK or Latin-1 log, say) are not silently skipped: they are listed on stderr and the command exits 2, because reporting "nothing found" while never having opened a file is worse than failing. Pass `--skip-unreadable` to accept the gap explicitly. Convert them with `iconv` if you want their contents checked.
+
+### Excluding paths
+
+`--exclude GLOB` skips matching paths and is repeatable; a bare name also skips everything under it. `--ignore-file FILE` reads one glob per line, where `#` starts a comment. Matching is case-sensitive, so a pattern means the same thing on Windows and Linux.
+
+```text
+# .coatcheckignore
+tests/          # fixtures hold sample data on purpose
+corpus/
+docs/*.md
+```
+
+Neither is ever picked up automatically. You have to pass `--ignore-file`, so scanning someone else's directory cannot be switched off by a file sitting inside it — the same reason `mask` ignores `coatcheck:ignore`.
+
+### Failing only on new findings
+
+On a codebase that already contains sample numbers, a plain `scan` fails forever. `--baseline FILE` records the findings you have decided to accept. It keys each one by file, type and a hash of the value — the value itself is never written, so the baseline is safe to commit and cannot be reversed. Only findings *not* in the baseline are printed, and only those make it exit 1.
+
+```bash
+# 1. accept what is there right now
+coatcheck scan -q --baseline .coatcheckbaseline.json --update-baseline .
+
+# 2. gate on anything added later
+coatcheck scan -q --baseline .coatcheckbaseline.json .
+```
+
+A missing baseline file is an error (exit 2), not a pass, so a typo in the path cannot silently disable the gate. Ids contain no line numbers, so an unrelated edit above a finding does not turn CI red. This repository runs exactly that command against itself.
 
 pre-commit, using this repository as the hook source:
 
@@ -174,7 +203,7 @@ GitHub Actions:
 - uses: actions/setup-python@v5
   with: { python-version: "3.12" }
 - run: pip install git+https://github.com/momo1061/coatcheck
-- run: coatcheck scan -q .
+- run: coatcheck scan -q --ignore-file .coatcheckignore --baseline .coatcheckbaseline.json .
 ```
 
 `mask` ignores `coatcheck:ignore`. Text you are about to send to a model may come from someone else, and it must not be able to switch masking off.
@@ -183,7 +212,7 @@ GitHub Actions:
 
 Read these before you rely on it.
 
-- **The vault holds the originals in plain text.** `coatcheck` writes it with mode 0600 through a temp file and rename, so a crash cannot leave half a file. Treat it like a credential. `.gitignore` already excludes `vault.json`. Delete it when the conversation is over.
+- **The vault holds the originals in plain text.** `coatcheck` writes it with mode 0600 through a temp file and rename, so a crash cannot leave half a file. Mode 0600 is a POSIX concept: on Windows the call is a no-op, so the vault inherits the directory's ACL and other local accounts may be able to read it. A save is also refused if the vault changed since it was read, so two processes masking into the same vault cannot silently overwrite each other's placeholders — re-run the command and it picks up the current state. Treat it like a credential either way. `.gitignore` already excludes `vault.json`. Delete it when the conversation is over.
 - **It finds patterns, not meaning.** Names, street addresses, company names, diagnoses and anything else without a fixed shape are not detected. Add `--rule` entries for the names you know, or put a name-recognition step in front. Free text can still identify a person even with every number masked.
 - **Placeholders reveal type and count.** The model learns that there are two phone numbers and one email, and which mentions are the same.
 - **Cards and IDs are limited to known formats.** Only 18-digit resident IDs are checked (not the old 15-digit form). Bank cards outside the Visa, Mastercard, Amex, JCB and 6xxx ranges are not detected. Landlines without a separator after the area code (`01062345678`) are not detected, to avoid matching arbitrary digit runs.

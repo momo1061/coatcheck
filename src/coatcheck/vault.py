@@ -2,13 +2,41 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
 from dataclasses import dataclass
-from typing import Dict, Iterator, Tuple
+from typing import Any, Dict, ItemsView, Iterator, Optional, Tuple
 
 VAULT_VERSION = 1
+
+
+class VaultConflict(Exception):
+    """The vault on disk changed since this copy read it.
+
+    Two processes that both load a vault, mask, and save would otherwise overwrite
+    each other: the later save wins, ids collide, and one conversation's placeholders
+    start restoring to the other conversation's values. That is silent data
+    corruption, so it is an error rather than a warning.
+    """
+
+    def __init__(self, path: str) -> None:
+        super().__init__(path)
+        self.path = path
+
+
+def _digest(path: str) -> Optional[str]:
+    """Content hash of a file, or None when the file does not exist.
+
+    A hash rather than mtime+size: two writers can land within the same filesystem
+    timestamp tick, and then a size match would let the overwrite through.
+    """
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except FileNotFoundError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -29,6 +57,9 @@ class Vault:
         self._entries: Dict[str, Entry] = {}
         self._index: Dict[Tuple[str, str], str] = {}
         self._counters: Dict[str, int] = {}
+        # (absolute path, digest of the file when we last saw it), or None when this
+        # vault was never tied to a file.
+        self._checked: Optional[Tuple[str, Optional[str]]] = None
 
     # -- queries -------------------------------------------------------------
 
@@ -44,7 +75,7 @@ class Vault:
     def get(self, pid: str) -> "Entry | None":
         return self._entries.get(pid)
 
-    def items(self):
+    def items(self) -> ItemsView[str, Entry]:
         return self._entries.items()
 
     # -- mutation --------------------------------------------------------------
@@ -73,7 +104,7 @@ class Vault:
 
     # -- persistence -----------------------------------------------------------
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> Dict[str, Any]:
         return {
             "coatcheck_vault": VAULT_VERSION,
             "counters": dict(self._counters),
@@ -84,7 +115,7 @@ class Vault:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Vault":
+    def from_dict(cls, data: Dict[str, Any]) -> "Vault":
         if not isinstance(data, dict) or data.get("coatcheck_vault") != VAULT_VERSION:
             raise ValueError("not a coatcheck vault (missing or unsupported version)")
         v = cls()
@@ -102,17 +133,36 @@ class Vault:
                 v._counters[e.label] = n
         return v
 
+    def track(self, path: str) -> None:
+        """Remember the current state of ``path`` so save() can spot another writer.
+
+        load() calls this automatically. Call it yourself when you build a Vault for
+        a path that does not exist yet, so that a second process creating the same
+        file first is caught as well.
+        """
+        self._checked = (os.path.abspath(path), _digest(path))
+
     def save(self, path: str) -> None:
         """Write the vault as JSON, readable only by the current user.
 
         The file holds the original sensitive values in plain text. It is
         written to a temp file and renamed, so a crash never leaves a
         half-written vault.
+
+        Raises VaultConflict if the file changed since this vault last read it.
         """
+        if self._checked is not None:
+            checked_path, checked_digest = self._checked
+            if os.path.abspath(path) == checked_path and _digest(path) != checked_digest:
+                raise VaultConflict(path)
         directory = os.path.dirname(os.path.abspath(path))
         fd, tmp = tempfile.mkstemp(prefix=".coatcheck-", suffix=".tmp", dir=directory)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
+            # newline="\n" so the file bytes do not depend on the platform. The
+            # optimistic lock above hashes them, and .gitattributes keeps the rest of
+            # the tree on LF; a vault written with CRLF on Windows would differ from
+            # its own copy on Linux for no reason.
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 json.dump(self.to_dict(), f, ensure_ascii=False, indent=2)
                 f.write("\n")
             try:
@@ -126,8 +176,11 @@ class Vault:
             except OSError:
                 pass
             raise
+        self._checked = (os.path.abspath(path), _digest(path))
 
     @classmethod
     def load(cls, path: str) -> "Vault":
         with open(path, "r", encoding="utf-8") as f:
-            return cls.from_dict(json.load(f))
+            vault = cls.from_dict(json.load(f))
+        vault.track(path)
+        return vault

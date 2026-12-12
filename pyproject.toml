@@ -26,6 +26,9 @@ dependencies = []
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
+# Kept out of "test" on purpose: the matrix still tests Python 3.8, and current mypy
+# releases do not install there. CI runs this on the newest interpreter only.
+typecheck = ["mypy>=1.8"]
 
 [project.urls]
 Homepage = "https://github.com/momo1061/coatcheck"
@@ -47,3 +50,10 @@ coatcheck = ["py.typed"]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra"
+
+[tool.mypy]
+strict = true
+files = ["src/coatcheck"]
+# No python_version pin: mypy 2.x rejects 3.8 as a target (minimum 3.10). Python 3.8
+# compatibility is enforced by the CI matrix actually running the tests on 3.8, which
+# is the stronger check anyway -- it catches runtime syntax a type check cannot.

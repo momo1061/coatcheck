@@ -1,0 +1,13 @@
+# Keep line endings identical on every platform. `core.autocrlf=true` is the
+# default in Git for Windows, so without this every checkout there would rewrite
+# Python sources to CRLF while Linux CI sees LF. Tests that write and compare
+# files then fail for reasons that have nothing to do with the code.
+* text=auto eol=lf
+
+# If a fixture ever needs to be byte-exact (a file that deliberately carries
+# CRLF, say), mark it `-text` so git stops normalizing it.
+#
+# Windows-only launchers keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

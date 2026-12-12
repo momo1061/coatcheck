@@ -1,0 +1,15 @@
+# Paths in this repository that deliberately contain sample data.
+# CI runs: coatcheck scan -q --ignore-file .coatcheckignore --baseline .coatcheckbaseline.json .
+#
+# Everything listed here is synthetic: test fixtures, the labeled corpus, the
+# examples, and docs that quote phone numbers. They are excluded so that the gate
+# only watches the code that ships and the configuration that does not.
+#
+# Matching is case-sensitive and a bare name also excludes everything under it.
+tests/
+corpus/
+examples/
+scripts/
+README.md
+README.zh-CN.md
+AGENTS.md

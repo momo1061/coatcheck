@@ -1,0 +1,4 @@
+id,name,phone,email,id_card,note
+1,王小明,[[PHONE:13800138000]],[[EMAIL:wxm@example.com]],[[ID_CARD:310101199512310017]],VIP
+2,李小红,[[PHONE:13700137000]],[[EMAIL:lxh@example.com]],,新客
+3,赵大伟,[[TEL:021-56789012]],,,投诉跟进

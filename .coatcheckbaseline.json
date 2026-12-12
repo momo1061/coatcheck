@@ -1,0 +1,10 @@
+{
+  "coatcheck_baseline": 1,
+  "findings": [
+    "src/coatcheck/detectors.py|PHONE|a6942f9771d67f34",
+    "src/coatcheck/detectors.py|SECRET|038dd716166560a6",
+    "src/coatcheck/detectors.py|SECRET|d74ff0ee8da3b980",
+    "src/coatcheck/engine.py|EMAIL|fb98d44ad7501a95",
+    "src/coatcheck/engine.py|PHONE|a6942f9771d67f34"
+  ]
+}

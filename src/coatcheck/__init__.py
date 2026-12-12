@@ -10,7 +10,7 @@ from .engine import (
     redact,
     restore,
 )
-from .vault import Vault
+from .vault import Vault, VaultConflict
 
 __version__ = "0.1.0"
 
@@ -22,6 +22,7 @@ __all__ = [
     "Finding",
     "StreamRestorer",
     "Vault",
+    "VaultConflict",
     "all_labels",
     "line_col",
     "mask",

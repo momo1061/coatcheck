@@ -1,0 +1,10 @@
+# staging environment - never commit this file
+APP_ENV=staging
+DEBUG=false
+PORT=8080
+DATABASE_URL=postgres://app:[[SECRET:s3cr3t-Passw0rd]]@db.internal.example:5432/prod
+ANTHROPIC_API_KEY=[[API_KEY:sk-ant-api03-Q7mZk2Lp9Rt4Vw8Xy1Ab3Cd5Ef]]
+STRIPE_SECRET_KEY=[[API_KEY:sk_test_00000000000000000000000]]
+SMTP_PASSWORD=[[SECRET:hunter2hunter2]]
+REDIS_AUTH=[[SECRET:r3d1s-S3cret-2024]]
+SESSION_TOKEN=[[JWT:eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjE3MDAwMDB9.abc123XYZ]]

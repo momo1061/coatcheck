@@ -25,16 +25,26 @@ def run(args, stdin=b"", cwd=None):
 
 
 def test_mask_then_restore_via_files(tmp_path):
+    # Write and compare raw bytes throughout. Path.write_text/read_text translate
+    # newlines on Windows, so a "\n" input would become "\r\n" and the text round-trip
+    # assertion below would fail even though the tool is behaving correctly.
     src = tmp_path / "in.txt"
-    src.write_text("联系 13800138000 或 a@b.com\n", encoding="utf-8")
+    src.write_bytes("联系 13800138000 或 a@b.com\n".encode("utf-8"))
+    masked = tmp_path / "m.txt"
+    back = tmp_path / "back.txt"
     v = str(tmp_path / "v.json")
-    r = run(["--lang", "en", "mask", str(src), "-V", v, "-o", str(tmp_path / "m.txt")])
+    r = run(["--lang", "en", "mask", str(src), "-V", v, "-o", str(masked)])
     assert r.returncode == 0, r.stderr
-    assert (tmp_path / "m.txt").read_text(encoding="utf-8") == "联系 <PHONE_1> 或 <EMAIL_1>\n"
+    assert masked.read_bytes() == "联系 <PHONE_1> 或 <EMAIL_1>\n".encode("utf-8")
     assert b"masked 2 value(s) into 2 placeholder(s)" in r.stderr
-    r = run(["restore", str(tmp_path / "m.txt"), "-V", v])
+    r = run(["restore", str(masked), "-V", v])
     assert r.returncode == 0
-    assert r.stdout.decode("utf-8") == "联系 13800138000 或 a@b.com\n"
+    # Byte-exact round-trip is the tool's core promise, so assert on bytes: this
+    # holds on every platform and does not silently pass via newline translation.
+    assert r.stdout == src.read_bytes()
+    r = run(["restore", str(masked), "-V", v, "-o", str(back)])
+    assert r.returncode == 0
+    assert back.read_bytes() == src.read_bytes()
 
 
 def test_pipe_roundtrip_and_vault_env_var(tmp_path):
@@ -55,10 +65,21 @@ def test_mask_extends_existing_vault(tmp_path):
 
 
 def test_utf8_bom_and_crlf_preserved(tmp_path):
+    # Windows editors routinely save UTF-8 with a BOM. Decoding strips it, so
+    # mask/restore have to write it back; otherwise masked text restores to
+    # something that differs from the original by three bytes.
     p = tmp_path / "in.txt"
-    p.write_bytes("﻿a 13800138000\r\nb\r\n".encode("utf-8"))
-    r = run(["mask", "-q", str(p), "-V", str(tmp_path / "v.json")])
-    assert r.stdout == b"a <PHONE_1>\r\nb\r\n"
+    p.write_bytes(("\ufeffa 13800138000\r\nb\r\n").encode("utf-8"))
+    v = str(tmp_path / "v.json")
+    r = run(["mask", "-q", str(p), "-V", v])
+    assert r.stdout == ("\ufeffa <PHONE_1>\r\nb\r\n").encode("utf-8")
+
+    masked = tmp_path / "m.txt"
+    back = tmp_path / "back.txt"
+    assert run(["mask", "-q", str(p), "-V", v, "-o", str(masked)]).returncode == 0
+    assert masked.read_bytes().startswith(b"\xef\xbb\xbf")
+    assert run(["restore", "-q", str(masked), "-V", v, "-o", str(back)]).returncode == 0
+    assert back.read_bytes() == p.read_bytes()
 
 
 def test_stdout_is_exact_bytes_no_added_newline(tmp_path):
@@ -114,7 +135,14 @@ def test_scan_json(tmp_path):
     f.write_text("x\n  a@b.com\n", encoding="utf-8")
     r = run(["scan", "--format", "json", str(f)])
     rows = json.loads(r.stdout)
-    assert rows == [{"path": str(f), "line": 2, "col": 3, "label": "EMAIL", "match": "*******"}]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["path"] == str(f)
+    assert (row["line"], row["col"], row["label"], row["match"]) == (2, 3, "EMAIL", "*******")
+    # id is the handle --baseline keys on. It must identify the finding without
+    # containing the value, since a baseline file is meant to be committed.
+    assert "|EMAIL|" in row["id"]
+    assert "a@b.com" not in row["id"]
 
 
 def test_scan_never_prints_secret_values(tmp_path):
@@ -134,10 +162,17 @@ def test_scan_directory_skips_vendor_dirs_and_binaries(tmp_path):
     (tmp_path / "node_modules" / "b.js").write_text("13800138000", encoding="utf-8")
     (tmp_path / ".git" / "c").write_text("13800138000", encoding="utf-8")
     (tmp_path / "src" / "img.bin").write_bytes(b"\xff\xfe\x00\x01" * 10)
-    r = run(["scan", "-q", str(tmp_path)])
-    paths = [ln.split(":")[0] for ln in r.stdout.decode().splitlines()]
+    # Ask for JSON instead of splitting "path:line:col" on ":": a Windows path
+    # begins with a drive letter ("C:\..."), so the colon-separated text form is
+    # ambiguous there and would parse as just "C".
+    r = run(["scan", "-q", "--format", "json", str(tmp_path)])
+    rows = json.loads(r.stdout)
+    paths = [row["path"] for row in rows]
     assert len(paths) == 1 and paths[0].endswith("a.py")
     assert r.returncode == 1
+    # The text form must still work for the same scan.
+    text = run(["scan", "-q", str(tmp_path)])
+    assert text.returncode == 1 and text.stdout.decode().startswith(f"{tmp_path}")
 
 
 def test_scan_ignore_comment(tmp_path):
@@ -279,3 +314,145 @@ def test_throughput_on_realistic_text():
     elapsed = time.perf_counter() - t
     assert "13800138000" not in out
     assert elapsed < 10, f"{elapsed:.1f}s for {len(text) / 1e6:.1f} MB"
+
+
+# --- scan as a CI gate: exclude, ignore file, baseline ------------------------
+
+
+def test_scan_exclude_glob_skips_dirs_and_files(tmp_path):
+    (tmp_path / "keep").mkdir()
+    (tmp_path / "skip").mkdir()
+    (tmp_path / "keep" / "a.py").write_text("13800138000\n", encoding="utf-8")
+    (tmp_path / "skip" / "b.py").write_text("13800138000\n", encoding="utf-8")
+    (tmp_path / "notes.md").write_text("13800138000\n", encoding="utf-8")
+    r = run(["scan", "-q", "--exclude", "skip", "--exclude", "*.md", str(tmp_path)])
+    out = r.stdout.decode()
+    assert "a.py" in out
+    assert "b.py" not in out and "notes.md" not in out
+    assert r.returncode == 1
+
+
+def test_scan_ignore_file_is_explicit_and_skips_comments(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "vendor").mkdir()
+    (tmp_path / "src" / "a.py").write_text("13800138000\n", encoding="utf-8")
+    (tmp_path / "vendor" / "b.py").write_text("13800138000\n", encoding="utf-8")
+    ignore = tmp_path / "ignore.txt"
+    ignore.write_text("# sample data\n\nvendor\n", encoding="utf-8")
+    r = run(["scan", "-q", "--ignore-file", str(ignore), str(tmp_path)])
+    out = r.stdout.decode()
+    assert "a.py" in out and "b.py" not in out
+
+
+def test_scan_baseline_accepts_known_and_reports_only_new(tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_text("call 13800138000\n", encoding="utf-8")
+    base = str(tmp_path / "baseline.json")
+
+    created = run(["scan", "-q", "--baseline", base, "--update-baseline", str(f)])
+    assert created.returncode == 0, created.stderr
+    assert os.path.exists(base)
+
+    # Nothing changed, so the gate passes even though there is a finding.
+    assert run(["scan", "-q", "--baseline", base, str(f)]).returncode == 0
+
+    f.write_text("call 13800138000\nand 13900139000\n", encoding="utf-8")
+    r = run(["scan", "-q", "--baseline", base, str(f)])
+    assert r.returncode == 1
+    assert r.stdout.decode().count("PHONE") == 1  # only the new number is reported
+
+
+def test_scan_baseline_never_stores_the_value(tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_text("call 13800138000\n", encoding="utf-8")
+    base = tmp_path / "baseline.json"
+    run(["scan", "-q", "--baseline", str(base), "--update-baseline", str(f)])
+    raw = base.read_text(encoding="utf-8")
+    assert "13800138000" not in raw
+    assert "PHONE" in raw
+
+
+def test_scan_baseline_survives_the_finding_moving_down(tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_text("call 13800138000\n", encoding="utf-8")
+    base = str(tmp_path / "baseline.json")
+    run(["scan", "-q", "--baseline", base, "--update-baseline", str(f)])
+    # The id must key on the value, not the line number, or every unrelated edit
+    # above a finding would turn CI red.
+    f.write_text("header\nmore context\ncall 13800138000\n", encoding="utf-8")
+    assert run(["scan", "-q", "--baseline", base, str(f)]).returncode == 0
+
+
+def test_scan_missing_baseline_is_an_error_not_a_pass(tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_text("call 13800138000\n", encoding="utf-8")
+    r = run(["scan", "-q", "--baseline", str(tmp_path / "nope.json"), str(f)])
+    assert r.returncode == 2
+    assert b"not found" in r.stderr
+
+
+def test_scan_update_baseline_needs_a_baseline_path(tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_text("call 13800138000\n", encoding="utf-8")
+    r = run(["scan", "-q", "--update-baseline", str(f)])
+    assert r.returncode == 2
+    assert b"--baseline" in r.stderr
+
+
+# --- non-UTF-8 files must not be silently skipped (K1) ------------------------
+
+
+def test_scan_does_not_pass_a_gbk_directory_as_clean(tmp_path):
+    # A directory whose only content is a GBK file with a phone number used to
+    # report "no sensitive data found" and exit 0. The file was never read.
+    d = tmp_path / "gbk"
+    d.mkdir()
+    (d / "gbk.txt").write_bytes("手机 13800138000\n".encode("gbk"))
+    r = run(["scan", "-q", str(d)])
+    assert r.returncode == 2
+    assert b"could not be read as UTF-8" in r.stderr
+    assert b"gbk.txt" in r.stderr
+    assert b"no sensitive data found" not in r.stderr
+
+
+def test_scan_skip_unreadable_accepts_the_gap_but_still_warns(tmp_path):
+    d = tmp_path / "gbk"
+    d.mkdir()
+    (d / "gbk.txt").write_bytes("手机 13800138000\n".encode("gbk"))
+    r = run(["scan", "-q", "--skip-unreadable", str(d)])
+    assert r.returncode == 0
+    assert b"could not be read as UTF-8" in r.stderr
+
+
+def test_scan_reports_findings_even_when_some_files_are_unreadable(tmp_path):
+    (tmp_path / "good.txt").write_text("call 13800138000\n", encoding="utf-8")
+    (tmp_path / "bad.txt").write_bytes("手机 13900139000\n".encode("gbk"))
+    r = run(["scan", "-q", str(tmp_path)])
+    # Incomplete scan -> 2, but the finding that WAS found must not be swallowed.
+    assert r.returncode == 2
+    assert b"good.txt" in r.stdout
+    assert b"could not be read as UTF-8" in r.stderr
+
+
+def test_scan_ignores_binary_files_without_complaint(tmp_path):
+    (tmp_path / "a.txt").write_text("nothing here\n", encoding="utf-8")
+    (tmp_path / "img.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + bytes(range(64)))
+    r = run(["scan", str(tmp_path)])
+    assert r.returncode == 0
+    assert b"binary" not in r.stderr
+
+
+def test_scan_naming_a_binary_file_explicitly_is_an_error(tmp_path):
+    img = tmp_path / "img.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + bytes(range(64)))
+    r = run(["scan", str(img)])
+    assert r.returncode == 2
+    assert b"binary" in r.stderr
+
+
+def test_mask_refuses_a_binary_input_instead_of_mangling_it(tmp_path):
+    img = tmp_path / "img.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + bytes(range(64)))
+    r = run(["mask", str(img), "-V", str(tmp_path / "v.json")])
+    assert r.returncode == 2
+    assert b"binary" in r.stderr

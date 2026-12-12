@@ -1,0 +1,11 @@
+$ git clone https://deploy:[[SECRET:Gh7-pa55w0rd]]@git.example.com/team/repo.git
+$ curl -H "Authorization: Bearer [[JWT:eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjE3MDAwMDB9.abc123XYZ]]" \
+       -H "X-Session: Bearer [[SECRET:aB3dE5gH7jK9mN1pQ3sT5vX7zA9cE1g]]" \
+       https://api.example.com/v1/orders
+
+# webhook 回调地址里带了密钥
+POST https://hooks.example.com/services/[[API_KEY:xoxb-1234567890-abcdefghij]]
+
+# 应用侧配置
+GITHUB_TOKEN=[[API_KEY:ghp_16C7e42F292c6912E7710c838347Ae178B4a]]
+AWS_ACCESS_KEY_ID=[[API_KEY:AKIAIOSFODNN7EXAMPLE]]

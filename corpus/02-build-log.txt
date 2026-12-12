@@ -1,0 +1,8 @@
+2024-03-15T09:20:11Z INFO  build started, version 10.1.2.3
+2024-03-15T09:20:12Z INFO  staging host 192.0.2.10 (RFC 5737 documentation address)
+2024-03-15T09:20:12Z INFO  fallback 198.51.100.7 and 203.0.113.42
+2024-03-15T09:20:13Z DEBUG internal metrics from [[IP:172.16.5.9]]
+2024-03-15T09:20:14Z INFO  primary deployment target [[IP:10.20.30.40]]
+2024-03-15T09:20:15Z ERROR upgrade to version 2.0.1.5 failed, rolling back
+2024-03-15T09:20:16Z INFO  artifact digest 5f2b9c1e7a3d4c8b
+2024-03-15T09:20:17Z INFO  done in 6.4s

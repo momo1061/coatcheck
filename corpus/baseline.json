@@ -1,0 +1,111 @@
+{
+  "per_label": {
+    "API_KEY": {
+      "exact": 0,
+      "fn": 0,
+      "fp": 0,
+      "mismatched": 0,
+      "partial": 0,
+      "tp": 6
+    },
+    "BANK_CARD": {
+      "exact": 0,
+      "fn": 0,
+      "fp": 0,
+      "mismatched": 0,
+      "partial": 0,
+      "tp": 3
+    },
+    "EMAIL": {
+      "exact": 0,
+      "fn": 0,
+      "fp": 0,
+      "mismatched": 0,
+      "partial": 0,
+      "tp": 3
+    },
+    "ID_CARD": {
+      "exact": 0,
+      "fn": 0,
+      "fp": 0,
+      "mismatched": 0,
+      "partial": 0,
+      "tp": 2
+    },
+    "IP": {
+      "exact": 0,
+      "fn": 0,
+      "fp": 0,
+      "mismatched": 0,
+      "partial": 0,
+      "tp": 4
+    },
+    "JWT": {
+      "exact": 0,
+      "fn": 0,
+      "fp": 0,
+      "mismatched": 0,
+      "partial": 0,
+      "tp": 2
+    },
+    "PHONE": {
+      "exact": 0,
+      "fn": 0,
+      "fp": 0,
+      "mismatched": 0,
+      "partial": 0,
+      "tp": 6
+    },
+    "PLATE": {
+      "exact": 0,
+      "fn": 0,
+      "fp": 0,
+      "mismatched": 0,
+      "partial": 0,
+      "tp": 1
+    },
+    "PRIVATE_KEY": {
+      "exact": 0,
+      "fn": 0,
+      "fp": 0,
+      "mismatched": 0,
+      "partial": 0,
+      "tp": 1
+    },
+    "SECRET": {
+      "exact": 0,
+      "fn": 1,
+      "fp": 0,
+      "mismatched": 0,
+      "partial": 0,
+      "tp": 4
+    },
+    "TEL": {
+      "exact": 0,
+      "fn": 0,
+      "fp": 0,
+      "mismatched": 0,
+      "partial": 0,
+      "tp": 3
+    },
+    "USCC": {
+      "exact": 0,
+      "fn": 0,
+      "fp": 0,
+      "mismatched": 0,
+      "partial": 0,
+      "tp": 1
+    },
+    "__all__": {
+      "exact": 36,
+      "fn": 1,
+      "fp": 0,
+      "mismatched": 0,
+      "partial": 0,
+      "tp": 36
+    }
+  },
+  "problems": [
+    "MISSED         SECRET       03-env-file.txt              9: 'nter2hunter2\\nREDIS_AUTH=r3d1s-S3cret-2024\\nSESSION_TOKEN=eyJhbGciO'"
+  ]
+}

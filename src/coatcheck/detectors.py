@@ -119,11 +119,27 @@ CN_MOBILE = Detector(
 )
 
 # Other countries: only when written with a leading "+", which keeps noise low.
+def _intl_valid(text: str, m: "re.Match[str]") -> bool:
+    v = m.group()
+    digits = _digits(v)
+    if not (8 <= len(digits) <= 15):
+        return False
+    # A single dot followed by one or two digits reads as a decimal point, so a
+    # number literal such as the one this was written for is not a phone number.
+    # Real international numbers group their digits in threes, so a lone dot with a
+    # short tail only shows up in arithmetic.
+    if v.count(".") == 1:
+        tail = v.rsplit(".", 1)[1]
+        if tail.isdigit() and len(tail) <= 2:
+            return False
+    return True
+
+
 INTL_PHONE = Detector(
     "PHONE",
     re.compile(r"(?<![\w+])\+(?!86)[1-9]\d{0,2}(?:[\s.-]?\(?\d{1,4}\)?){2,5}" + _R),
     priority=48,
-    validator=lambda t, m: 8 <= len(_digits(m.group())) <= 15,
+    validator=_intl_valid,
     normalizer=lambda s: "+" + _digits(s),
     description="国际电话号码（必须以 + 开头） / International number written with +",
 )
@@ -228,13 +244,34 @@ EMAIL = Detector(
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
 
 
+# RFC 5737 reserves these three ranges for documentation and examples. They cannot
+# route anywhere, so a hit there means the text is showing a placeholder address,
+# not an endpoint that belongs to someone.
+_DOC_IPV4_PREFIXES = ("192.0.2.", "198.51.100.", "203.0.113.")
+
+# A word that turns the thing after it into a version or build number.
+_VERSION_WORD = re.compile(
+    r"(?i)(?:\b(?:version|ver|build|release|rev|revision|update|upgrade|patch|tag)\b|\bv)"
+    r"\s*[:=#/]?\s*$"
+)
+
+
 def _ipv4_valid(text: str, m: "re.Match[str]") -> bool:
     v = m.group()
     if v in ("0.0.0.0", "255.255.255.255") or v.startswith("127."):
         return False
-    s = m.start()
+    s, e = m.start(), m.end()
     # "Chrome/120.0.0.0" is a version, not an address.
     if s >= 2 and text[s - 1] == "/" and text[s - 2].isalpha():
+        return False
+    if v.startswith(_DOC_IPV4_PREFIXES):
+        return False
+    # "1.2.3.4-release" and "v10.1.2.3" are the two other shapes a version takes.
+    if text[e : e + 1] == "-" and text[e + 1 : e + 2].isalpha():
+        return False
+    # Only the tail of the prefix can hold a version word, and slicing the whole
+    # prefix per match would be quadratic on a large file.
+    if _VERSION_WORD.search(text[max(0, s - 32) : s]):
         return False
     return True
 
@@ -369,8 +406,12 @@ _NOT_LITERAL = {
 def _assign_valid(text: str, m: "re.Match[str]") -> bool:
     quoted = m.group(1) is not None
     v = m.group(2)
-    low = v.lower()
-    if low in _NOT_LITERAL or set(v) <= set("*xX.-_"):
+    # Trailing punctuation means the value stopped at a bracket or separator inside a
+    # larger expression: "def read(self, name, pwd=None)" yields "None):". Compare the
+    # bare word, or every "=None)" in a function signature reads as a password.
+    core = v.rstrip(")]}:;,. \t\"'")
+    low = core.lower()
+    if low in _NOT_LITERAL or set(core) <= set("*xX.-_"):
         return False
     if v.startswith(("$", "%", "{", "<", "[[")) or "(" in v or "${" in v:
         return False
