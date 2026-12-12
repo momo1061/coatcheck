@@ -22,7 +22,7 @@ coatcheck 是零依赖的 Python 工具。把文本发给大模型之前，它�
 | 规模 | `src/` 1733 行，`tests/` 1514 行，`scripts/` 706 行。测试数 258：checksums 17、cli 60、detectors 123、engine 40、quality_metric 11、vault 7。另有 `corpus/` 下 10 个标注语料、共 37 个标注区间 | `wc -l`、`pytest --collect-only` |
 | PyPI | 没发布。2026-12-11 当天 `pip download coatcheck` 查不到，名字当时空着，之后可能被占 | 实测 |
 | 类型检查 | 2026-12-12 起接入 CI。配置在 `pyproject.toml` 的 `[tool.mypy]`（`strict = true`），只在 3.13 的 job 跑，因为 mypy 2.x 不再支持装在 3.8 上。`python -m mypy` 对 7 个源文件报 0 错误 | 实测 |
-| 未提交的文件 | 2026-12-12 接手时无未提交文件：`AGENTS.md` 和 `scripts/` 已在 `e9dae31` 入库，`.wtest` 与 `.git/info/exclude` 的对应条目已清理。**本次基线改动本身尚未提交**，清单见第 11 节 | `git status` |
+| 未提交的文件 | 无。这一轮的改动已提交并推送为 `008c6a4`，见第 11 节 | `git status` |
 
 没有验证过的事：macOS 上的行为；Windows 上 3.8–3.12 的表现（CI 覆盖 3.8 与 3.13，中间版本靠推理）；真实数据上的误报率和漏报率（只测过合成数据、随机数字串和 Python 标准库源码，见第 6 节）；发布到 PyPI 的流程。**Windows 上的测试与 CLI 往返已在 2026-12-12 验证过**，见第 11 节。
 
@@ -346,6 +346,12 @@ printf "Decimal('+35236450.6')\n" | coatcheck scan   # 现在 exit 0
 
 - 还没做：E8 剩下的部分（vault 加密与 fsync）、E9 剩下的部分（PyPI 发布、把 `adversarial_check.py` 接进 CI）、E10（更多地区格式）、E11（性能）。K4/K9/K10 之外的误报（K8 的随机数字串概率）没有降低，那是校验位本身的代价。
 - 没跑 Linux 与 macOS 的测试，也没在 Actions 上验证新矩阵。
-- **没有提交、没有推送。** 所有改动都在工作区，等 momo1061 自己跑一遍、自己推。提交信息请用英文，并带一行说明协助模型的 `Co-Authored-By:`（第 8.7 条），作者保持 momo1061。
+- **已提交并推送**为 `008c6a4`：作者 `momo1061 <350358774+momo1061@users.noreply.github.com>`（从历史提交里取的，没有另外编），`Co-Authored-By: DeepSeek <noreply@deepseek.com>`。远端 `main` 与本地同步。
+
+  第一次推送被 GitHub 的 push protection 挡下：`corpus/03-env-file.txt` 里我编的 `sk_live_...` 被当成真的 Stripe 生产密钥。改成 `sk_test_` 加低熵数字后通过——检测器只看格式，覆盖不变（API_KEY 仍 6/6）。这条经验写进了 `corpus/README.md`：**语料里不要放「生产密钥形状」的值，哪怕它是编的**。
+
+  另外 `.git` 里有两个当天凌晨 00:44–00:47 留下的陈旧锁（`HEAD.lock`、`index.lock`、`refs/heads/main.lock`、`objects/maintenance.lock`），导致 `git add`/`commit` 报 "File exists"。确认无 git 进程、且 `main.lock` 的内容与当前 ref 一致后才删的。下次遇到同样的报错先看时间戳：如果像刚才那样是个零字节或内容与 ref 相同的旧文件，直接删。
+
+- **CI 结果还没看到。** 新矩阵（8 个 job）、`actions/checkout@v6` / `actions/setup-python@v7`、自扫描门禁、语料门禁、mypy、新的 CLI smoke test 都是第一次在 Actions 上跑。最需要盯的是 `setup-python@v7` 还能不能装 Python 3.8 —— 本地无从验证。
 
 <!--END-->
